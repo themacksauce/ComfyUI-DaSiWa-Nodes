@@ -6,6 +6,8 @@ This changelog covers **2026-07-05 → 2026-12-06**. Older history lives in the 
 
 ## News
 
+- **Director accepts LoadImage / LoadVideo / LoadAudio sockets:** MiniMaxH3 Director keeps its timeline UI and local-file loading, and adds optional `first_frame_image`, `last_frame_image`, `ref_image_1`…`ref_image_9`, `ref_video_1`…`ref_video_3` and `ref_audio_1`…`ref_audio_3` inputs. Empty or switched-off sockets are skipped and the remaining media keep compact Picture/Video/Audio numbering. Wired sockets replace that media kind, so Comfy Cloud hashed timeline filenames no longer have to resolve on the worker.
+
 - **A crashing local GGUF no longer takes ComfyUI down (0.5.92):** Prompt Forge (H3 Director, cast, people detection and the prompt writer) now runs a local GGUF in a process of its own (`nodes/gguf_worker.py`). llama.cpp could crash with a segmentation fault while encoding a picture, most likely when GPU memory ran out, and ended the whole ComfyUI server with it. Now only that request fails, with a message that says so and what to do; the model's memory is fully released and Cancel works at any moment, also while the model loads. The LLM workflow nodes can keep a GGUF cached between runs and still load it inside ComfyUI.
 
 - **Forge can leave the LLM loaded (0.5.92, [#107](https://github.com/darksidewalker/ComfyUI-DaSiWa-Nodes/issues/107)):** new setting **Settings → DaSiWa → LLM servers → Unload Forge model after use**: *Only when the server is on this machine* (default), *Always* or *Never*. **Changed default:** Forge no longer unloads a model on another machine, where it does not compete with the video and other programs may be using it. Pick *Always* for the old behaviour. Models in `ComfyUI/models/llm` are still freed after every call.
