@@ -31,14 +31,24 @@ Upload custom LoRAs from the left **Model Library** sidebar, then apply them in 
 
 **Why uploaded LoRAs may not appear in `DaSiWa_LTX2LoraLoader`.** That node fills its custom slot picker from a `"hidden"` `available_loras` field rather than a standard `lora_name` dropdown. After uploading LoRAs, first press **`R`** (or reload the Comfy Cloud tab) to refresh node definitions.
 
-**Workaround if they still don't appear.** Splice one or more built-in **`LoraLoaderModelOnly`** nodes inline on the `MODEL` wire between `DaSiWa_LTX2LoraLoader` and `Settings` (or right after `MiniMaxH3Director`'s `model` output). Standard `LoraLoaderModelOnly` nodes always list your deployment and workspace library LoRAs.
+**Workaround if they still don't appear.** Splice one or more built-in LoRA loader nodes inline between `DaSiWa_LTX2LoraLoader` and `Settings` (or right after `MiniMaxH3Director`'s `model` output). Standard ComfyUI LoRA loaders always list your deployment and workspace library LoRAs.
+
+**Standard `LoraLoader` requires both `model` and `clip`.** If you use regular **`LoraLoader`** nodes, ComfyUI requires **both** `model` and `clip` connected. Leaving `clip` unwired fails validation with `Required input is missing: clip`.
+
+**Quick fix.** Chain the yellow `CLIP` wire through each `LoraLoader`:
+
+`DaSiWa_LTX2LoraLoader CLIP` → `LoRA 1 clip` → `LoRA 2 clip` → `Settings clip`
+
+Set `strength_clip` to **`0.00`** on each node. MiniMax H3 LoRAs only patch the video `MODEL`, so a zero CLIP strength keeps the encoder unchanged while satisfying the required input.
+
+If you prefer MODEL-only wiring, use **`LoraLoaderModelOnly`** (**Load LoRA Model Only**) instead. That node has no `clip` input, so `CLIP` can stay wired straight through from `DaSiWa_LTX2LoraLoader` to `Settings`.
 
 **Practical tips:**
-- Leave `CLIP` wired straight through unchanged. MiniMax H3 LoRAs only patch the video `MODEL`, not the Qwen3-VL CLIP encoder.
-- Chain `MODEL -> model` to stack multiple LoRAs. Select any node and press `Ctrl+B` (Bypass), or set `strength_model` to `0`, to turn it off.
+- Chain `MODEL -> model` (and `CLIP -> clip` when using `LoraLoader`) to stack multiple LoRAs. Select any node and press `Ctrl+B` (Bypass), or set `strength_model` to `0.00`, to turn it off.
 - When stacking multiple LoRAs on 8-step turbo models, keep individual strengths moderate (for example `0.4`–`0.7`) so the combined weight does not overcook texture or fight reference identities.
+- **VRAM on 48 GB Comfy Cloud:** when using `int8_convrot` UNETs together with LoRAs, avoid `--highvram` in **ComfyUI startup flags**. Use `--reserve-vram 4` instead so ComfyUI can offload to system RAM while dequantizing and patching `int8_convrot` weights, which avoids CUDA OOM.
 
-![Comfy Cloud LoraLoaderModelOnly Wiring](docs/comfy-cloud-lora-wiring.png)
+![Comfy Cloud LoraLoader MODEL + CLIP Wiring](docs/comfy-cloud-lora-wiring.png)
 
 ## Upstream credit
 
