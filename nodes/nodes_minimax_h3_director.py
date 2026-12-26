@@ -7,9 +7,12 @@ from .helper_refmod_format import load_refmods, refmod_fingerprint
 
 from .helper_logging import log_dasiwa
 from .helper_minimax_h3_director import (
-    align_frame_count, assemble_prompt, audio_duration, load_audio,
-    load_embedded_video_audio, load_image, load_video, normalize_guide,
-    scale_input_media, validate_reference_limits,
+    EXTERNAL_AUDIO_SOCKETS, EXTERNAL_IMAGE_SOCKETS, EXTERNAL_MEDIA_SOCKETS,
+    EXTERNAL_VIDEO_SOCKETS, align_frame_count, assemble_prompt, audio_duration,
+    collect_external_slots, external_media_stamp, load_audio,
+    load_embedded_video_audio, load_image, load_video, media_is_missing,
+    normalize_audio_dict, normalize_guide, normalize_image_tensor,
+    normalize_video_input, scale_input_media, validate_reference_limits,
 )
 from .helper_minimax_h3_prompt_builder import (
     build_prompt, build_ref_prompt, default_builder_state, has_builder_content, migrate_legacy_prompt, normalize_ref_schema,
@@ -92,18 +95,19 @@ def _describe_model(model) -> str:
 class MiniMaxH3Director:
     @classmethod
     def IS_CHANGED(cls, mode, prompt, width, height, duration, ref_image_size, timeline_data,
-                   builder_state="", **_kwargs):
+                   builder_state="", **kwargs):
+        media = external_media_stamp(kwargs)
         if mode != "REF2VA":
-            return timeline_data
+            return timeline_data, media
         try:
             rows = json.loads(timeline_data or "{}").get("refmods", [])
         except (AttributeError, TypeError, json.JSONDecodeError):
-            return timeline_data
+            return timeline_data, media
         selected = []
         for row in rows:
             if row.get("enabled", True) is not False and row.get("name") and float(row.get("strength", 1)) != 0:
                 selected.append((row["name"], refmod_fingerprint(row["name"])))
-        return timeline_data, tuple(selected)
+        return timeline_data, tuple(selected), media
 
     @classmethod
     def INPUT_TYPES(cls):
@@ -126,6 +130,23 @@ class MiniMaxH3Director:
                 "external_width_overwrite": ("INT", {"min": 1, "max": 8192, "step": 1, "forceInput": True}),
                 "external_height_overwrite": ("INT", {"min": 1, "max": 8192, "step": 1, "forceInput": True}),
                 "external_prompt_overwrite": ("STRING", {"default": "", "multiline": True, "forceInput": True}),
+                "first_frame_image": ("IMAGE", {"tooltip": "Optional opening frame from LoadImage. Used by I2VA, FL2VA and Image Inpaint; L2VA uses it only when last_frame_image is empty."}),
+                "last_frame_image": ("IMAGE", {"tooltip": "Optional closing frame from LoadImage. Used by FL2VA and L2VA; Image Inpaint and I2VA use it only when first_frame_image is empty."}),
+                "ref_image_1": ("IMAGE", {"tooltip": "Optional REF2VA image 1 from LoadImage. Empty or switched-off slots are ignored."}),
+                "ref_image_2": ("IMAGE", {"tooltip": "Optional REF2VA image 2 from LoadImage. Empty or switched-off slots are ignored."}),
+                "ref_image_3": ("IMAGE", {"tooltip": "Optional REF2VA image 3 from LoadImage. Empty or switched-off slots are ignored."}),
+                "ref_image_4": ("IMAGE", {"tooltip": "Optional REF2VA image 4 from LoadImage. Empty or switched-off slots are ignored."}),
+                "ref_image_5": ("IMAGE", {"tooltip": "Optional REF2VA image 5 from LoadImage. Empty or switched-off slots are ignored."}),
+                "ref_image_6": ("IMAGE", {"tooltip": "Optional REF2VA image 6 from LoadImage. Empty or switched-off slots are ignored."}),
+                "ref_image_7": ("IMAGE", {"tooltip": "Optional REF2VA image 7 from LoadImage. Empty or switched-off slots are ignored."}),
+                "ref_image_8": ("IMAGE", {"tooltip": "Optional REF2VA image 8 from LoadImage. Empty or switched-off slots are ignored."}),
+                "ref_image_9": ("IMAGE", {"tooltip": "Optional REF2VA image 9 from LoadImage. Empty or switched-off slots are ignored."}),
+                "ref_video_1": ("VIDEO", {"tooltip": "Optional REF2VA video 1 from LoadVideo. Embedded audio is kept when present."}),
+                "ref_video_2": ("VIDEO", {"tooltip": "Optional REF2VA video 2 from LoadVideo. Embedded audio is kept when present."}),
+                "ref_video_3": ("VIDEO", {"tooltip": "Optional REF2VA video 3 from LoadVideo. Embedded audio is kept when present."}),
+                "ref_audio_1": ("AUDIO", {"tooltip": "Optional REF2VA audio 1 from LoadAudio. Empty or switched-off slots are ignored."}),
+                "ref_audio_2": ("AUDIO", {"tooltip": "Optional REF2VA audio 2 from LoadAudio. Empty or switched-off slots are ignored."}),
+                "ref_audio_3": ("AUDIO", {"tooltip": "Optional REF2VA audio 3 from LoadAudio. Empty or switched-off slots are ignored."}),
             },
         }
 
@@ -136,14 +157,16 @@ class MiniMaxH3Director:
 
     def check_lazy_status(self, mode, prompt, width, height, duration, ref_image_size, timeline_data, builder_state,
                           fl2va_model=None, ref2va_model=None, external_width_overwrite=None,
-                          external_height_overwrite=None, external_prompt_overwrite=None, frame_rate=24.0):
+                          external_height_overwrite=None, external_prompt_overwrite=None, frame_rate=24.0,
+                          **_media):
         selected_name = "ref2va_model" if mode == "REF2VA" else "fl2va_model"
         selected_model = ref2va_model if mode == "REF2VA" else fl2va_model
         return [selected_name] if selected_model is None else []
 
     def build_guide(self, mode, prompt, width, height, duration, ref_image_size, timeline_data, builder_state="",
                     fl2va_model=None, ref2va_model=None, external_width_overwrite=None,
-                    external_height_overwrite=None, external_prompt_overwrite=None, frame_rate=24.0):
+                    external_height_overwrite=None, external_prompt_overwrite=None, frame_rate=24.0,
+                    first_frame_image=None, last_frame_image=None, **external_media):
         # Preserve direct Python callers that used the pre-builder positional model argument.
         if builder_state is not None and not isinstance(builder_state, str):
             if fl2va_model is None:
@@ -229,17 +252,43 @@ class MiniMaxH3Director:
         except (ImportError, AttributeError):
             input_directory = None
 
+        ignore_external_media = continuing and (mode in BASE_MODES or not use_references)
+        sockets = {name: None for name in EXTERNAL_MEDIA_SOCKETS}
+        sockets.update(external_media)
+        sockets["first_frame_image"] = first_frame_image
+        sockets["last_frame_image"] = last_frame_image
+        if ignore_external_media:
+            sockets = {name: None for name in EXTERNAL_MEDIA_SOCKETS}
+        external_first = None if media_is_missing(sockets["first_frame_image"]) else normalize_image_tensor(sockets["first_frame_image"])
+        external_last = None if media_is_missing(sockets["last_frame_image"]) else normalize_image_tensor(sockets["last_frame_image"])
+        external_images = collect_external_slots(sockets, EXTERNAL_IMAGE_SOCKETS)
+        external_videos = collect_external_slots(sockets, EXTERNAL_VIDEO_SOCKETS)
+        external_audios = collect_external_slots(sockets, EXTERNAL_AUDIO_SOCKETS)
+
+        def scaled_image(value):
+            image = normalize_image_tensor(value) if not media_is_missing(value) else value
+            if image is not None and hasattr(image, "shape") and len(image.shape) == 4:
+                image = image[:1]
+            return scale_input_media(image, input_scaling, width, height)
+
+        def load_timeline_image(item):
+            value = item.get("value", item.get("tensor"))
+            if isinstance(value, str) and input_directory:
+                value = load_image(value, input_directory)
+            return scaled_image(value)
+
         if mode == "Image Inpaint":
             image_items = [pair for pair in items if pair[1].get("type") == "image" and pair[1].get("slot", pair[0]) == 0]
             incompatible_items = [pair[1].get("type") for pair in items if pair[1].get("type") != "image"]
             if incompatible_items:
                 raise ValueError("Image Inpaint accepts image references only; video and audio references are not supported")
-            if len(image_items) != 1:
-                raise ValueError("Image Inpaint requires exactly one enabled image reference")
-            value = image_items[0][1].get("value", image_items[0][1].get("tensor"))
-            if isinstance(value, str) and input_directory:
-                value = load_image(value, input_directory)
-            first_frame = scale_input_media(value, input_scaling, width, height)
+            inpaint_image = external_first if external_first is not None else external_last
+            if inpaint_image is not None:
+                first_frame = scaled_image(inpaint_image)
+            else:
+                if len(image_items) != 1:
+                    raise ValueError("Image Inpaint requires exactly one enabled image reference")
+                first_frame = load_timeline_image(image_items[0][1])
             # Native H3 stretches the first frame to the canvas ("geometry anchor,
             # plain stretch"). Auto/Off scaling keeps the source aspect, so a
             # mismatch silently distorts the output — name it in the log.
@@ -276,22 +325,43 @@ class MiniMaxH3Director:
                 # here (if both present) are always genuinely slot 0 and slot 1,
                 # so the "slot == 1" check below can no longer miss both.
                 image_items = [pair for pair in image_items if pair[1].get("slot", pair[0]) in (0, 1)]
+            if mode == "I2VA" and external_first is None and external_last is not None:
+                external_first = external_last
+            wants_first = mode in {"I2VA", "FL2VA"} and external_first is not None
+            wants_last = mode == "FL2VA" and external_last is not None
+            if mode == "L2VA" and (external_last is not None or external_first is not None):
+                wants_last = True
             for index, (_, item) in enumerate(image_items):
-                value = item.get("value", item.get("tensor"))
-                if isinstance(value, str) and input_directory:
-                    value = load_image(value, input_directory)
-                value = scale_input_media(value, input_scaling, width, height)
+                slot = item.get("slot", index)
+                skip_first = wants_first and mode != "L2VA" and not (mode == "FL2VA" and slot == 1)
+                skip_last = wants_last and (mode == "L2VA" or slot == 1)
+                if skip_first or skip_last:
+                    continue
+                value = load_timeline_image(item)
                 if mode == "I2VA":
                     first_frame = value
-                elif mode == "L2VA" or (mode == "FL2VA" and item.get("slot", index) == 1):
+                elif mode == "L2VA" or (mode == "FL2VA" and slot == 1):
                     last_frame = value
                 else:
                     first_frame = value
+            if wants_first:
+                first_frame = scaled_image(external_first)
+            if wants_last:
+                last_frame = scaled_image(external_last if external_last is not None else external_first)
         elif mode != "Image Inpaint":
             type_order = {"image": 0, "video": 1, "audio": 2}
+            skip_timeline_images = bool(external_images)
+            skip_timeline_videos = bool(external_videos)
+            skip_timeline_audios = bool(external_audios)
             for _, item in sorted(items, key=lambda pair: (type_order.get(pair[1].get("type"), 3), pair[1].get("slot", pair[0]), pair[0])):
                 kind, value = item.get("type"), item.get("value", item.get("tensor"))
                 if value is None:
+                    continue
+                if kind == "image" and skip_timeline_images:
+                    continue
+                if kind == "video" and skip_timeline_videos:
+                    continue
+                if kind == "audio" and skip_timeline_audios:
                     continue
                 trim_start = float(item.get("trim_start", 0))
                 trim_end = item.get("trim_end")
@@ -331,6 +401,26 @@ class MiniMaxH3Director:
                         else:
                             ref_audios[f"ref_audio_{len(ref_audios) + 1}"] = attached_audio
                         audios.append({**item, "duration": audio_duration(attached_audio) if isinstance(attached_audio, dict) else item.get("duration")})
+            for _, image in external_images:
+                value = scaled_image(image)
+                ref_images[f"ref_image_{len(ref_images) + 1}"] = value
+                images.append({"type": "image"})
+            for _, video in external_videos:
+                frames, embedded_audio = normalize_video_input(video, target_fps=frame_rate)
+                if frames is None:
+                    continue
+                frames = scale_input_media(frames, input_scaling, width, height)
+                ref_videos[f"ref_video_{len(ref_videos) + 1}"] = frames
+                videos.append({"type": "video", "duration": float(frames.shape[0]) / frame_rate})
+                if embedded_audio is not None:
+                    ref_video_audios[f"ref_video_audio_{len(ref_videos)}"] = embedded_audio
+                    audios.append({"type": "audio", "duration": audio_duration(embedded_audio)})
+            for _, audio in external_audios:
+                value = normalize_audio_dict(audio)
+                if value is None:
+                    continue
+                ref_audios[f"ref_audio_{len(ref_audios) + 1}"] = value
+                audios.append({"type": "audio", "duration": audio_duration(value)})
             validate_reference_limits(images=images, videos=videos, audios=audios,
                                       audio_has_visual=bool(images or videos or refmod_items))
 

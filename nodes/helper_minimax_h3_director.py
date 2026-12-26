@@ -396,3 +396,204 @@ def load_video(path: str, input_directory: str, *, trim_start: float = 0.0,
         return source[nearest]
     finally:
         container.close()
+
+
+EXTERNAL_IMAGE_SOCKETS = tuple(f"ref_image_{index}" for index in range(1, 10))
+EXTERNAL_VIDEO_SOCKETS = tuple(f"ref_video_{index}" for index in range(1, 4))
+EXTERNAL_AUDIO_SOCKETS = tuple(f"ref_audio_{index}" for index in range(1, 4))
+EXTERNAL_ENDPOINT_SOCKETS = ("first_frame_image", "last_frame_image")
+EXTERNAL_MEDIA_SOCKETS = EXTERNAL_ENDPOINT_SOCKETS + EXTERNAL_IMAGE_SOCKETS + EXTERNAL_VIDEO_SOCKETS + EXTERNAL_AUDIO_SOCKETS
+
+
+def media_is_missing(value) -> bool:
+    """True for unwired, switched-off, or empty optional media sockets."""
+    if value is None:
+        return True
+    if isinstance(value, str) and not value.strip():
+        return True
+    if isinstance(value, dict):
+        if not value:
+            return True
+        waveform = value.get("waveform")
+        if waveform is not None and media_is_missing(waveform):
+            return True
+        images = value.get("images", value.get("frames"))
+        if images is not None and "waveform" not in value and media_is_missing(images):
+            return True
+        return False
+    if isinstance(value, (list, tuple)) and len(value) == 0:
+        return True
+    numel = getattr(value, "numel", None)
+    if callable(numel):
+        try:
+            if int(numel()) == 0:
+                return True
+        except (TypeError, ValueError, RuntimeError):
+            pass
+    shape = getattr(value, "shape", None)
+    if shape is not None:
+        try:
+            if len(shape) > 0 and int(shape[0]) == 0:
+                return True
+        except (TypeError, ValueError):
+            pass
+    return False
+
+
+def _as_float_tensor(value):
+    if torch.is_tensor(value):
+        tensor = value
+    elif isinstance(value, np.ndarray):
+        tensor = torch.from_numpy(np.ascontiguousarray(value))
+    else:
+        raise ValueError(f"expected an image or video tensor, got {type(value).__name__}")
+    if tensor.dtype == torch.uint8:
+        tensor = tensor.float() / 255.0
+    elif not tensor.is_floating_point():
+        tensor = tensor.float()
+    return tensor
+
+
+def normalize_image_tensor(value):
+    """Return a ComfyUI IMAGE tensor shaped [B, H, W, C] in unit-range floats."""
+    if media_is_missing(value):
+        return None
+    tensor = _as_float_tensor(value)
+    if tensor.ndim == 3:
+        tensor = tensor.unsqueeze(0)
+    if tensor.ndim != 4:
+        raise ValueError(f"IMAGE tensors must be shaped [B, H, W, C], got {tuple(tensor.shape)}")
+    if tensor.shape[-1] > 3:
+        tensor = tensor[..., :3]
+    if tensor.shape[-1] != 3:
+        raise ValueError(f"IMAGE tensors must have 3 color channels, got {tuple(tensor.shape)}")
+    return tensor.contiguous()
+
+
+def normalize_audio_dict(value):
+    """Return a ComfyUI AUDIO dict, or None when the socket is empty."""
+    if media_is_missing(value):
+        return None
+    if not isinstance(value, dict) or "waveform" not in value:
+        raise ValueError("AUDIO inputs must be a dict with waveform and sample_rate")
+    waveform = _as_float_tensor(value["waveform"])
+    if waveform.ndim == 1:
+        waveform = waveform.unsqueeze(0).unsqueeze(0)
+    elif waveform.ndim == 2:
+        waveform = waveform.unsqueeze(0)
+    elif waveform.ndim != 3:
+        raise ValueError(f"AUDIO waveform must be shaped [B, C, T], got {tuple(waveform.shape)}")
+    if waveform.shape[-1] == 0:
+        return None
+    try:
+        sample_rate = int(value.get("sample_rate") or 0)
+    except (TypeError, ValueError) as exc:
+        raise ValueError("AUDIO sample_rate is invalid") from exc
+    if sample_rate <= 0:
+        raise ValueError("AUDIO sample_rate must be positive")
+    return {"waveform": waveform.contiguous(), "sample_rate": sample_rate}
+
+
+def resample_video_frames(frames, source_fps: float, target_fps: float):
+    """Nearest-PTS resample of [T, H, W, C] frames onto the Director frame rate."""
+    frames = normalize_image_tensor(frames)
+    if frames is None:
+        raise ValueError("video contains no frames")
+    source_fps = float(source_fps or target_fps or FPS)
+    target_fps = float(target_fps or FPS)
+    if source_fps <= 0 or target_fps <= 0:
+        raise ValueError("video frame rate must be positive")
+    if abs(source_fps - target_fps) < 1e-6 or frames.shape[0] == 1:
+        return frames
+    duration = float(frames.shape[0]) / source_fps
+    timestamps = np.arange(0.0, duration, 1.0 / target_fps)
+    timestamps = timestamps[timestamps < duration]
+    if timestamps.size == 0:
+        raise ValueError("video trim range produced no frames")
+    source_times = np.arange(frames.shape[0], dtype=np.float64) / source_fps
+    ticks = torch.as_tensor(timestamps, dtype=torch.float64)
+    times = torch.as_tensor(source_times, dtype=torch.float64)
+    pos = torch.searchsorted(times, ticks)
+    right = pos.clamp(max=len(times) - 1)
+    left = (pos - 1).clamp(min=0)
+    nearest = torch.where((ticks - times[left]).abs() <= (times[right] - ticks).abs(), left, right)
+    return frames[nearest]
+
+
+def _video_components(value):
+    if hasattr(value, "get_components"):
+        components = value.get_components()
+        images = getattr(components, "images", None)
+        audio = getattr(components, "audio", None)
+        frame_rate = getattr(components, "frame_rate", None)
+        return images, audio, frame_rate
+    if isinstance(value, dict) and ("images" in value or "frames" in value):
+        return value.get("images", value.get("frames")), value.get("audio"), value.get("frame_rate")
+    if torch.is_tensor(value) or isinstance(value, np.ndarray):
+        return value, None, None
+    raise ValueError(f"unsupported VIDEO input type: {type(value).__name__}")
+
+
+def normalize_video_input(value, target_fps: float = FPS):
+    """Decode a ComfyUI VIDEO object or frame tensor into Director video + optional audio.
+
+    Returns ``(frames, audio)`` where frames are ``[T, H, W, C]`` at ``target_fps``
+    and audio is a ComfyUI AUDIO dict or None.
+    """
+    if media_is_missing(value):
+        return None, None
+    images, audio, frame_rate = _video_components(value)
+    frames = normalize_image_tensor(images)
+    if frames is None:
+        return None, None
+    source_fps = float(frame_rate) if frame_rate is not None else float(target_fps or FPS)
+    frames = resample_video_frames(frames, source_fps, target_fps)
+    return frames, normalize_audio_dict(audio) if not media_is_missing(audio) else None
+
+
+def collect_external_slots(sockets, names):
+    """Keep active non-missing sockets in socket order for compact tag numbering."""
+    active = []
+    for name in names:
+        value = sockets.get(name)
+        if not media_is_missing(value):
+            active.append((name, value))
+    return active
+
+
+def media_stamp(value):
+    """Cheap IS_CHANGED fingerprint for optional external media sockets."""
+    if media_is_missing(value):
+        return None
+    if isinstance(value, dict):
+        if "waveform" in value:
+            return ("audio", media_stamp(value.get("waveform")), value.get("sample_rate"))
+        if "images" in value or "frames" in value:
+            return ("video-dict", media_stamp(value.get("images", value.get("frames"))),
+                    media_stamp(value.get("audio")), str(value.get("frame_rate")))
+    if hasattr(value, "get_components") or hasattr(value, "get_frame_count"):
+        stamp = [type(value).__name__]
+        for method in ("get_frame_count", "get_duration", "get_dimensions"):
+            getter = getattr(value, method, None)
+            if callable(getter):
+                try:
+                    stamp.append(getter())
+                except Exception:
+                    stamp.append(None)
+        return tuple(stamp)
+    tensor = value if torch.is_tensor(value) else None
+    if tensor is None and isinstance(value, np.ndarray):
+        tensor = torch.from_numpy(np.ascontiguousarray(value))
+    if tensor is None:
+        return (type(value).__name__, id(value))
+    flat = tensor.detach().reshape(-1)
+    count = int(flat.numel())
+    if count == 0:
+        return (tuple(tensor.shape), str(tensor.dtype), 0)
+    picks = torch.linspace(0, count - 1, steps=min(8, count)).long()
+    samples = tuple(float(flat[index].float().cpu()) for index in picks)
+    return (tuple(tensor.shape), str(tensor.dtype), samples, float(flat.float().sum().cpu()))
+
+
+def external_media_stamp(sockets) -> tuple:
+    return tuple((name, media_stamp(sockets.get(name))) for name in EXTERNAL_MEDIA_SOCKETS)

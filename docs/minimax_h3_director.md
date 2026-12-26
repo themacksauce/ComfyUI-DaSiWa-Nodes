@@ -36,6 +36,8 @@ flowchart LR
 
 Only the active Director model socket is requested (lazy loading). A LoRA loader, MiniMax H3 Cache, attention patcher, or model preview override may feed that socket **before** Director. Do not loop Director's model output into its own upstream loader. External width and height overwrite sockets must both be connected; they override canvas calculations and input scaling. `external_prompt_overwrite` accepts a nonempty external prompt for ordinary generations. `frame_rate` defaults to 24, accepts 0.1–240, and is also an output; continuity uses its own native timing constraints.
 
+Optional media sockets accept standard ComfyUI loaders when the timeline cannot see the uploaded files, including Comfy Cloud hashed assets: `first_frame_image` / `last_frame_image` (`IMAGE`) for I2VA, FL2VA, L2VA and Image Inpaint, plus REF2VA `ref_image_1`…`ref_image_9` (`IMAGE`), `ref_video_1`…`ref_video_3` (`VIDEO`) and `ref_audio_1`…`ref_audio_3` (`AUDIO`). Connect `LoadImage`, `LoadVideo` or `LoadAudio`. A switched-off or unwired socket is ignored, and the remaining active sockets are numbered densely (`ref_image_1` then `ref_image_3` become Picture 1 and Picture 2). A connected socket of a given kind replaces that kind of timeline media, so stale hashed filenames in `timeline_data` are not opened. Leave the sockets empty to keep the timeline upload path unchanged.
+
 ## Choose a mode
 
 | Mode | Use it for | References |
