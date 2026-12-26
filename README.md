@@ -25,6 +25,21 @@ When a socket of a given kind is wired, that kind of timeline media is replaced,
 2. Publish and deploy the Custom Build.
 3. Wire standard `LoadImage`, `LoadVideo`, and `LoadAudio` nodes into MiniMaxH3 Director. Optionally gate unused loaders with boolean switches.
 
+### Using Uploaded LoRAs on Comfy Cloud
+
+Upload custom LoRAs from the left **Model Library** sidebar, then apply them in the graph as follows.
+
+**Why uploaded LoRAs may not appear in `DaSiWa_LTX2LoraLoader`.** That node fills its custom slot picker from a `"hidden"` `available_loras` field rather than a standard `lora_name` dropdown. After uploading LoRAs, first press **`R`** (or reload the Comfy Cloud tab) to refresh node definitions.
+
+**Workaround if they still don't appear.** Splice one or more built-in **`LoraLoaderModelOnly`** nodes inline on the `MODEL` wire between `DaSiWa_LTX2LoraLoader` and `Settings` (or right after `MiniMaxH3Director`'s `model` output). Standard `LoraLoaderModelOnly` nodes always list your deployment and workspace library LoRAs.
+
+**Practical tips:**
+- Leave `CLIP` wired straight through unchanged. MiniMax H3 LoRAs only patch the video `MODEL`, not the Qwen3-VL CLIP encoder.
+- Chain `MODEL -> model` to stack multiple LoRAs. Select any node and press `Ctrl+B` (Bypass), or set `strength_model` to `0`, to turn it off.
+- When stacking multiple LoRAs on 8-step turbo models, keep individual strengths moderate (for example `0.4`–`0.7`) so the combined weight does not overcook texture or fight reference identities.
+
+![Comfy Cloud LoraLoaderModelOnly Wiring](docs/comfy-cloud-lora-wiring.png)
+
 ## Upstream credit
 
 The original project is [darksidewalker/ComfyUI-DaSiWa-Nodes](https://github.com/darksidewalker/ComfyUI-DaSiWa-Nodes). This fork is based on that node pack.
