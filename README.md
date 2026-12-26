@@ -1,3 +1,36 @@
+# Comfy Cloud Custom Build fork
+
+This repository is a [Comfy Cloud Custom Build](https://platform.comfy.org) fork of DaSiWa Custom Nodes. It keeps the original node pack and adds a media path that MiniMaxH3 Director can use on Comfy Cloud serverless workers.
+
+## Why this fork exists
+
+On Comfy Cloud Custom Build deployments, files uploaded through MiniMaxH3 Director's custom UI widget are stored as 64-character hashed cloud assets in `timeline_data`. Comfy Cloud pre-stages input files onto serverless workers for the standard ComfyUI loader nodes (`LoadImage`, `LoadVideo`, `LoadAudio`). MiniMaxH3 Director then resolves those hashed names with `resolve_input_path` and raises `ValueError: media file does not exist: <hash>.jpg`.
+
+## What this fork accomplishes
+
+- Adds optional external media sockets to `MiniMaxH3Director`:
+  - `first_frame_image` (`IMAGE`)
+  - `last_frame_image` (`IMAGE`)
+  - `ref_image_1`–`ref_image_9` (`IMAGE`)
+  - `ref_video_1`–`ref_video_3` (`VIDEO`, preserving embedded audio)
+  - `ref_audio_1`–`ref_audio_3` (`AUDIO`)
+- Keeps 100% of MiniMaxH3 Director's UI, including the mode switcher, aspect ratio / resolution / scaling controls, Prompt Forge, and REF2VA shortcuts. Local-file `timeline_data` workflows stay fully compatible when the external sockets are left unwired.
+- Ignores `None` and switched-off slots, so unused loaders can be turned off with `PrimitiveBoolean` → `ComfySwitchNode` toggles. Active Picture, Video, and Audio tags are compacted automatically.
+
+When a socket of a given kind is wired, that kind of timeline media is replaced, so leftover hashed filenames in `timeline_data` are skipped. Leave the sockets empty to keep the original timeline upload path.
+
+## How to use on Comfy Cloud Custom Builds
+
+1. On [platform.comfy.org](https://platform.comfy.org), point your Custom Build at `https://github.com/themacksauce/ComfyUI-DaSiWa-Nodes`.
+2. Publish and deploy the Custom Build.
+3. Wire standard `LoadImage`, `LoadVideo`, and `LoadAudio` nodes into MiniMaxH3 Director. Optionally gate unused loaders with boolean switches.
+
+## Upstream credit
+
+The original project is [darksidewalker/ComfyUI-DaSiWa-Nodes](https://github.com/darksidewalker/ComfyUI-DaSiWa-Nodes). This fork is based on that node pack.
+
+---
+
 # DaSiWa Custom Nodes Collection
 
 Custom nodes for ComfyUI covering MiniMax H3 video/audio authoring, continuity and latent refinement, RTX enhancement, LLM prompting, media export, resolution management and workflow utilities. Its installed version is shown in **ComfyUI → Settings → About**.
