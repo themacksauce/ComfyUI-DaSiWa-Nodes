@@ -74,6 +74,18 @@ def _images(references):
     return [r for r in references if r.get("kind") == "image"]
 
 
+# Inline pictures travel as base64 on Comfy Cloud. They are bounded per field
+# and later by decode_inline_image; they are not reference-context text.
+_REFERENCE_TEXT_LIMITS = (
+    ("instructions", 4000), ("keep", 2000), ("drop", 2000),
+    ("path", 4096), ("subject_group", 256), ("role", 64), ("stream", 16), ("easy_role", 32),
+)
+_REFERENCE_IMAGE_LIMITS = (
+    ("image_b64", 12 * 1024 * 1024), ("crop_image_b64", 12 * 1024 * 1024),
+)
+REFERENCE_CONTEXT_MAX = 48000
+
+
 def validate_references(references):
     """Bound untrusted request context without rewriting user intent."""
     if references is None:
@@ -84,14 +96,17 @@ def validate_references(references):
     for ref in references:
         if not isinstance(ref, dict) or ref.get("kind") not in _KIND_LABEL:
             raise ForgeError("bad_references", "Each reference must name an image, video or audio kind.")
-        for key, limit in (("instructions", 4000), ("keep", 2000), ("drop", 2000),
-                           ("path", 4096), ("subject_group", 256), ("role", 64), ("stream", 16), ("easy_role", 32),
-                           ("image_b64", 12 * 1024 * 1024), ("crop_image_b64", 12 * 1024 * 1024)):
+        for key, limit in _REFERENCE_TEXT_LIMITS:
             if key in ref:
                 value = ref[key]
                 if not isinstance(value, str) or len(value) > limit:
                     raise ForgeError("bad_references", f"Reference {key} must be text of at most {limit} characters.")
                 total += len(value)
+        for key, limit in _REFERENCE_IMAGE_LIMITS:
+            if key in ref:
+                value = ref[key]
+                if not isinstance(value, str) or len(value) > limit:
+                    raise ForgeError("bad_references", f"Reference {key} must be text of at most {limit} characters.")
         # A labelled Custom picture can go without a note: the idea says what
         # it is for (h3_forge checks there is one).
         if ref.get("role") == "custom" and not ref.get("instructions", "").strip() and not (ref.get("easy_role") or ref.get("picture_kinds")):
@@ -103,7 +118,7 @@ def validate_references(references):
         who = ref.get("who")
         if who is not None and (not isinstance(who, list) or len(who) > 32 or not all(isinstance(n, int) and not isinstance(n, bool) and 1 <= n <= 32 for n in who)):
             raise ForgeError("bad_references", "Reference who must be a list of at most 32 subject numbers from 1 to 32.")
-    if total > 48000:
+    if total > REFERENCE_CONTEXT_MAX:
         raise ForgeError("bad_references", "Reference context exceeds 48,000 characters.")
     return references
 

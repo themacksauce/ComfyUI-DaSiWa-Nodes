@@ -6,6 +6,8 @@ This changelog covers **2026-07-05 → 2026-12-06**. Older history lives in the 
 
 ## News
 
+- **H3 Forge accepts inline Cloud pictures without the 48,000-character text cap:** Compact JPEG `image_b64` payloads from Comfy Cloud no longer count toward the reference-context character limit. Cast, drafts, Find people and continuity can send several inline pictures; oversized non-image reference notes still fail at 48,000 characters, and the existing per-image size caps stay in place.
+
 - **Comfy Cloud Director sync, Forge pictures and uploaded LoRAs:** MiniMaxH3 Director copies timeline uploads onto wired `LoadImage` / `LoadVideo` / `LoadAudio` nodes, including `PrimitiveBoolean` → `ComfySwitchNode` gates, before queueing. Hashed `timeline_data` items stay in the UI; execution uses the populated sockets and does not reopen missing hashed files. H3 Forge reads reference pictures through `/view` and sends a compact JPEG when the worker disk does not have the hashed upload, covering draft, Cast, Find people and continuity requests. The Advanced LoRA Loader picker uses `api.fetchApi` and merges Comfy Cloud deployment LoRAs from `LoraLoader`.
 
 - **Director accepts LoadImage / LoadVideo / LoadAudio sockets:** MiniMaxH3 Director keeps its timeline UI and local-file loading, and adds optional `first_frame_image`, `last_frame_image`, `ref_image_1`…`ref_image_9`, `ref_video_1`…`ref_video_3` and `ref_audio_1`…`ref_audio_3` inputs. Empty or switched-off sockets are skipped and the remaining media keep compact Picture/Video/Audio numbering. Wired sockets replace that media kind, so Comfy Cloud hashed timeline filenames no longer have to resolve on the worker.

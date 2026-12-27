@@ -49,7 +49,7 @@ Local ComfyUI workflows that never wire these sockets are unchanged.
 
 H3 Forge's draft, Cast, Find people, and continuity routes run outside the ComfyUI queue. On Comfy Cloud those routes often cannot open the hashed reference files on the worker disk, even though the browser can still load the same pictures through ComfyUI's `/view` route.
 
-Forge now reads each reference image in the browser, resizes it to a compact JPEG, and sends the bytes with the request. The backend still tries the local input file first. If that file is missing, it decodes the inline picture instead. Local ComfyUI keeps the original disk path.
+Forge now reads each reference image in the browser, resizes it to a compact JPEG, and sends the bytes with the request. The backend still tries the local input file first. If that file is missing, it decodes the inline picture instead. Those inline picture bytes are bounded by the per-image size caps and do not count toward the 48,000-character reference-context text limit. Local ComfyUI keeps the original disk path.
 
 To use a remote vision-capable writer on Comfy Cloud, open **Settings → DaSiWa → LLM servers** and set **OpenAI-compatible server address** to the provider base URL, for example `https://api.x.ai/v1` or `https://openrouter.ai/api/v1`. Set **OpenAI-compatible API key** there if the server requires one. Reopen Forge after changing a server so the model list refreshes.
 
