@@ -1,10 +1,12 @@
 # Comfy Cloud Custom Build fork
 
-This repository is a [Comfy Cloud Custom Build](https://platform.comfy.org) fork of DaSiWa Custom Nodes. It keeps the original node pack and adds a media path that MiniMaxH3 Director can use on Comfy Cloud serverless workers.
+This repository is a [Comfy Cloud Custom Build](https://platform.comfy.org) fork of DaSiWa Custom Nodes. It keeps the original node pack and adds the media, Forge, and LoRA paths that Comfy Cloud serverless workers need.
 
 ## Why this fork exists
 
-On Comfy Cloud Custom Build deployments, files uploaded through MiniMaxH3 Director's custom UI widget are stored as 64-character hashed cloud assets in `timeline_data`. Comfy Cloud pre-stages input files onto serverless workers for the standard ComfyUI loader nodes (`LoadImage`, `LoadVideo`, `LoadAudio`). MiniMaxH3 Director then resolves those hashed names with `resolve_input_path` and raises `ValueError: media file does not exist: <hash>.jpg`.
+On Comfy Cloud Custom Build deployments, files uploaded through MiniMaxH3 Director's custom UI widget are stored as 64-character hashed cloud assets in `timeline_data`. Comfy Cloud pre-stages input files onto serverless workers only when those hashed names appear on recognized loader widgets (`LoadImage.image`, `LoadVideo.file`, `LoadAudio.audio`). A hashed name that lives only inside Director's custom `timeline_data` widget is not downloaded, so Director then raises `ValueError: media file does not exist: <hash>.jpg`.
+
+H3 Forge has a related problem: its HTTP routes run outside the ComfyUI execution queue, so hashed reference images are often missing from the worker disk even when the browser can still display them. The Advanced LoRA Loader also used to miss deployment uploads because its custom picker did not read the standard `LoraLoader` list that Comfy Cloud injects.
 
 ## What this fork accomplishes
 
@@ -14,26 +16,50 @@ On Comfy Cloud Custom Build deployments, files uploaded through MiniMaxH3 Direct
   - `ref_image_1`–`ref_image_9` (`IMAGE`)
   - `ref_video_1`–`ref_video_3` (`VIDEO`, preserving embedded audio)
   - `ref_audio_1`–`ref_audio_3` (`AUDIO`)
-- Keeps 100% of MiniMaxH3 Director's UI, including the mode switcher, aspect ratio / resolution / scaling controls, Prompt Forge, and REF2VA shortcuts. Local-file `timeline_data` workflows stay fully compatible when the external sockets are left unwired.
+- Keeps MiniMaxH3 Director's UI, including the mode switcher, aspect ratio / resolution / scaling controls, Prompt Forge, and REF2VA shortcuts. Local-file `timeline_data` workflows stay compatible when the external sockets are left unwired.
 - Ignores `None` and switched-off slots, so unused loaders can be turned off with `PrimitiveBoolean` → `ComfySwitchNode` toggles. Active Picture, Video, and Audio tags are compacted automatically.
+- Syncs Director timeline uploads onto those wired loaders automatically, so hashed filenames appear on the standard loader widgets before the Cloud worker stages them.
+- Lets H3 Forge send reference pictures inline when its HTTP routes cannot see the hashed files on disk.
+- Merges Comfy Cloud deployment LoRAs into the Advanced LoRA Loader picker.
 
 When a socket of a given kind is wired, that kind of timeline media is replaced, so leftover hashed filenames in `timeline_data` are skipped. Leave the sockets empty to keep the original timeline upload path.
-
-Director also copies timeline uploads onto those wired loaders automatically, including `PrimitiveBoolean` / `ComfySwitchNode` gates, so hashed filenames appear on `LoadImage` / `LoadVideo` / `LoadAudio` before the Cloud worker stages them. H3 Forge sends reference pictures inline when its HTTP routes cannot see the hashed files. The Advanced LoRA Loader picker merges Comfy Cloud deployment LoRAs from standard `LoraLoader` `object_info`.
 
 ## How to use on Comfy Cloud Custom Builds
 
 1. On [platform.comfy.org](https://platform.comfy.org), point your Custom Build at `https://github.com/themacksauce/ComfyUI-DaSiWa-Nodes`.
 2. Publish and deploy the Custom Build.
-3. Wire standard `LoadImage`, `LoadVideo`, and `LoadAudio` nodes into MiniMaxH3 Director. Optionally gate unused loaders with boolean switches. After that, upload, reorder or change mode in the Director timeline; the wired loaders follow those slots automatically.
+3. Wire the Director loaders once, as described below, then work in MiniMaxH3 Director's native timeline UI.
 
-### Using Uploaded LoRAs on Comfy Cloud
+### Automatic Director → external loader sync
+
+Comfy Cloud only stages a hashed upload when that filename is present on a standard loader widget. Director therefore keeps those widgets in sync with the timeline.
+
+Wire `LoadImage`, `LoadVideo`, and `LoadAudio` nodes to MiniMaxH3 Director:
+
+- `first_frame_image` and `last_frame_image` for I2VA, FL2VA, L2VA, and Image Inpaint
+- `ref_image_1`…`ref_image_9`, `ref_video_1`…`ref_video_3`, and `ref_audio_1`…`ref_audio_3` for REF2VA
+
+Optional gating uses `LoadImage` / `LoadVideo` / `LoadAudio` → `ComfySwitchNode`, with a `PrimitiveBoolean` on the switch input. Direct wiring from a loader to a Director socket also works.
+
+After that one-time wiring, tuck the loader, boolean, and switch nodes out of sight. Drag, drop, replace, reorder, enable, disable, or change mode inside MiniMaxH3 Director's native timeline UI. Director copies the active uploaded filenames onto the matching loader widgets and turns unused gated slots off, including immediately before the workflow is queued. You do not need to retype hashed names on the hidden loaders.
+
+Local ComfyUI workflows that never wire these sockets are unchanged.
+
+### H3 Forge vision support on Comfy Cloud
+
+H3 Forge's draft, Cast, Find people, and continuity routes run outside the ComfyUI queue. On Comfy Cloud those routes often cannot open the hashed reference files on the worker disk, even though the browser can still load the same pictures through ComfyUI's `/view` route.
+
+Forge now reads each reference image in the browser, resizes it to a compact JPEG, and sends the bytes with the request. The backend still tries the local input file first. If that file is missing, it decodes the inline picture instead. Local ComfyUI keeps the original disk path.
+
+To use a remote vision-capable writer on Comfy Cloud, open **Settings → DaSiWa → LLM servers** and set **OpenAI-compatible server address** to the provider base URL, for example `https://api.x.ai/v1` or `https://openrouter.ai/api/v1`. Set **OpenAI-compatible API key** there if the server requires one. Reopen Forge after changing a server so the model list refreshes.
+
+### Using uploaded LoRAs on Comfy Cloud
 
 Upload custom LoRAs from the left **Model Library** sidebar, then apply them in the graph as follows.
 
-**Uploaded LoRAs in `DaSiWa_LTX2LoraLoader`.** The custom slot picker refreshes through ComfyUI's API and merges `DaSiWa_LTX2LoraLoader` `available_loras` with the deployment list from standard `LoraLoader`. After uploading LoRAs, press **`R`** (or reload the Comfy Cloud tab) if a newly uploaded file is still missing.
+**Uploaded LoRAs in `DaSiWa_LTX2LoraLoader`.** The 10-slot picker now refreshes through ComfyUI's API and automatically merges this node's own LoRA list with the deployment uploads that Comfy Cloud injects into standard `LoraLoader`. Uploaded files appear in the picker without copying names by hand. After uploading LoRAs, press **`R`** or reload the Comfy Cloud tab if a newly uploaded file is still missing.
 
-**Workaround if a LoRA still does not appear.** Splice one or more built-in LoRA loader nodes inline between `DaSiWa_LTX2LoraLoader` and `Settings` (or right after `MiniMaxH3Director`'s `model` output). Standard ComfyUI LoRA loaders always list your deployment and workspace library LoRAs.
+**Fallback if a LoRA still does not appear.** Splice one or more built-in LoRA loader nodes inline between `DaSiWa_LTX2LoraLoader` and `Settings` (or right after `MiniMaxH3Director`'s `model` output). Standard ComfyUI LoRA loaders always list deployment and workspace library LoRAs.
 
 **Standard `LoraLoader` requires both `model` and `clip`.** If you use regular **`LoraLoader`** nodes, ComfyUI requires **both** `model` and `clip` connected. Leaving `clip` unwired fails validation with `Required input is missing: clip`.
 
@@ -49,6 +75,7 @@ If you prefer MODEL-only wiring, use **`LoraLoaderModelOnly`** (**Load LoRA Mode
 - Chain `MODEL -> model` (and `CLIP -> clip` when using `LoraLoader`) to stack multiple LoRAs. Select any node and press `Ctrl+B` (Bypass), or set `strength_model` to `0.00`, to turn it off.
 - When stacking multiple LoRAs on 8-step turbo models, keep individual strengths moderate (for example `0.4`–`0.7`) so the combined weight does not overcook texture or fight reference identities.
 - **VRAM on 48 GB Comfy Cloud:** when using `int8_convrot` UNETs together with LoRAs, avoid `--highvram` in **ComfyUI startup flags**. Use `--reserve-vram 4` instead so ComfyUI can offload to system RAM while dequantizing and patching `int8_convrot` weights, which avoids CUDA OOM.
+- **Inline video previews on Comfy Cloud:** set `DaSiWa Enhanced Video Combine` to `codec: H.264`, `container: MP4`, and `bit_depth: 8`. That combination plays inline in the Cloud UI; other codec or container choices may download instead of previewing.
 
 ![Comfy Cloud LoraLoader MODEL + CLIP Wiring](docs/comfy-cloud-lora-wiring.png)
 
