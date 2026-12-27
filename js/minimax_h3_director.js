@@ -5,6 +5,7 @@ import { openDaSiWaRefModExport } from "./refmod_export.js";
 import { openClipAssembly } from "./minimax_h3_clips.js";
 import { forgeReferences, refPromptFields, refTemplate, inheritedDefinitions, referenceSnapshot } from "./minimax_h3_forge_state.js";
 import { CONTINUITY_DEFAULTS as DEFAULT_CONTINUITY, continuityTiming, normalizeContinuity, installSegmentGraphValidation, newContinuitySession, sourceId as continuitySourceId } from "./minimax_h3_continuity.js";
+import { cloudFallbackPreflight, cloudFallbackVideoSource, isMissingSourceVideoError } from "./minimax_h3_continuity_cloud.js";
 
 let h3VaeErrorPopupInstalled = false;
 let loadingGraph = false;
@@ -322,7 +323,7 @@ function install(node) {
     builderState.prompt_mode = "simple";
   }
   migratePromptToSingleField();
-  const syncExternalLoaders = () => { if (loadingGraph) return; try { syncDirectorExternalLoaders(node, node.graph || app.graph, mode(), state.items); } catch { /* unwired sockets and unknown origins must not break the Director */ } };
+  const syncExternalLoaders = () => { if (loadingGraph) return; try { syncDirectorExternalLoaders(node, node.graph || app.graph, mode(), state.items, state.continuity); } catch { /* unwired sockets and unknown origins must not break the Director */ } };
   node.__dasiwaH3SyncExternalLoaders = syncExternalLoaders;
   const emit = () => { if (loadingGraph) return; continuityState(); builderState.mode = mode(); const duration = Number(node.widgets?.find(w => w.name === "duration")?.value); if (Number.isFinite(duration)) builderState.duration = duration; const resolved = builderPromptForWidget(builderState, mode()); if (promptWidget && promptWidget.value !== resolved) { promptWidget.value = resolved; promptWidget.callback?.(resolved); } state.field_heights = { ...fieldHeights }; state.builder_state = builderState; state.resolved_prompt = resolved; dataWidget.value = JSON.stringify(state); dataWidget.callback?.(dataWidget.value); if (builderWidget) { builderWidget.value = JSON.stringify(builderState); builderWidget.callback?.(builderWidget.value); } syncExternalLoaders(); node.graph?.setDirtyCanvas(true, true); };
   const refModLibrary = { loaded: false, loading: false, entries: [], error: "" };
@@ -587,10 +588,19 @@ function install(node) {
         const response = await api.fetchApi("/df_h3_continuity/preflight", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body), signal: controller.signal });
         const data = await response.json();
         if (controller.signal.aborted || nodeRemoved || checkKey !== key || JSON.stringify(checkBody()) !== key) return;
-        checkResult = data;
+        const source = continuityState().source_video;
+        const missing = !response.ok || data?.ok === false;
+        const issueText = [data?.error, ...(data?.issues || [])].filter(Boolean).join(" ");
+        if (missing && source?.cloud_fallback && (isMissingSourceVideoError(issueText) || /unavailable|manifest|identity/i.test(issueText))) {
+          checkResult = cloudFallbackPreflight(source, body);
+        } else {
+          checkResult = data;
+        }
       } catch (error) {
         if (controller.signal.aborted || nodeRemoved || checkKey !== key) return;
-        checkResult = { ok: false, issues: [`Source check unavailable: ${error.message || error}`] };
+        const source = continuityState().source_video;
+        if (source?.cloud_fallback) checkResult = cloudFallbackPreflight(source, body);
+        else checkResult = { ok: false, issues: [`Source check unavailable: ${error.message || error}`] };
       }
       if (!nodeRemoved && checkKey === key) { paintSourceCheck(); paintContinuityTiming(); refreshContinuityAdvanced?.(); syncNodeBounds("grow"); }
     }, 160);
@@ -708,9 +718,21 @@ function install(node) {
     try {
       const filename = await uploadFile(file, status);
       setStatus("Checking source video… H3 encoding starts when you queue.");
-      const response = await api.fetchApi("/df_h3_continuity/video", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ filename }) });
-      const data = await response.json();
-      if (!response.ok) throw new Error(data.error || "Could not prepare this video.");
+      const viewUrl = api.apiURL(`/view?filename=${encodeURIComponent(filename)}&type=input`);
+      let data;
+      try {
+        const response = await api.fetchApi("/df_h3_continuity/video", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ filename }) });
+        data = await response.json();
+        if (!response.ok) throw new Error(data.error || "Could not prepare this video.");
+      } catch (error) {
+        if (!isMissingSourceVideoError(error.message || error)) throw error;
+        data = await cloudFallbackVideoSource(file, filename, viewUrl);
+        try {
+          const retry = await api.fetchApi("/df_h3_continuity/video", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ filename, cloud_fallback: true, seconds: data.seconds, width: data.width, height: data.height, fps: data.fps, has_audio: data.has_audio, sha256: data.sha256, clip_id: data.clip_id }) });
+          const prepared = await retry.json();
+          if (retry.ok && prepared?.clip_id) data = { ...data, ...prepared, cloud_fallback: true, tail_preview: data.tail_preview };
+        } catch { /* browser probe is enough to configure Continuity and queue */ }
+      }
       if (nodeRemoved || revision !== sourceRevision || continuityState() !== c || continuityState().session !== session || mode() === "Image Inpaint") throw new Error("Source selection, session or model changed during upload. Choose the video again.");
       c.source_kind = "video"; c.source_video_id = data.clip_id; c.source_video = data;
       emit(); render(); void refreshContinuity();

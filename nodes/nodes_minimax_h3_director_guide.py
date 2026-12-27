@@ -116,17 +116,27 @@ class MiniMaxH3DirectorGuide:
             context.update(source_id="", overlap_frames=0, extension_frames=0)
             return positive, latent, context
         if settings["source_kind"] == "video":
-            from .h3_continuity.video_source import import_checkpoint, read_manifest, input_video, file_digest, import_cache_id
+            from .h3_continuity.video_source import (
+                import_checkpoint, ensure_video_manifest, local_video_path, file_digest,
+                import_cache_id, start_video_missing, video_content_digest)
             _validate_h3_vaes(vae, audio_vae, "REF2VA")
             store = ClipStore()
             cached = None
+            start_video = guide.get("continuity_start_video")
             if settings['output_mode'] == 'segment':
-                manifest = read_manifest(store,settings['source_video_id'])
+                manifest = ensure_video_manifest(settings, store, start_video=start_video)
                 source_id = import_cache_id(manifest,guide)
                 if store.member(settings['session'],source_id,'clip.json').exists():
-                    path = input_video(manifest['filename'])
-                    if file_digest(path,interrupt=True) != manifest['sha256']:
-                        raise ValueError('The selected source video changed. Select it again before continuing.')
+                    path = local_video_path(manifest['filename'])
+                    if path is not None:
+                        if file_digest(path,interrupt=True) != manifest['sha256'] and not manifest.get('cloud_fallback'):
+                            raise ValueError('The selected source video changed. Select it again before continuing.')
+                    elif start_video is not None and not start_video_missing(start_video):
+                        if manifest.get('from_video') and video_content_digest(start_video) != manifest['sha256']:
+                            raise ValueError('The selected source video changed. Select it again before continuing.')
+                    else:
+                        from .h3_continuity.video_source import input_video
+                        input_video(manifest['filename'])
                     cached = store.inspect(settings['session'],source_id)
             if cached is not None:
                 metadata = cached

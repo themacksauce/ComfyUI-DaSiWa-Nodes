@@ -38,8 +38,8 @@ def check_import_space(seconds, width, height, directory=None):
     return {"estimated_scratch_bytes": required, "scratch_free_bytes": available}
 
 
-def inspect_source(settings, mode, width, height, store=None):
-    from .video_source import read_manifest, input_video, import_cache_id
+def inspect_source(settings, mode, width, height, store=None, start_video=None):
+    from .video_source import ensure_video_manifest, local_video_path, import_cache_id, start_video_missing
     from .core import ClipStore
     store = store or ClipStore()
     session = safe_id(settings["session"])
@@ -50,8 +50,11 @@ def inspect_source(settings, mode, width, height, store=None):
         return metadata, True, False
     if settings.get("source_kind") != "video":
         raise ValueError("Select a checkpoint or video source.")
-    metadata = read_manifest(store, safe_id(settings["source_video_id"]))
-    input_video(metadata["filename"])  # Missing upload is detected before model work.
+    metadata = ensure_video_manifest(settings, store, start_video=start_video)
+    local = local_video_path(metadata["filename"])
+    if local is None and start_video_missing(start_video) and not metadata.get("cloud_fallback") and not metadata.get("from_video"):
+        from .video_source import input_video
+        input_video(metadata["filename"])  # Missing upload is detected before model work.
     clip_id = import_cache_id(metadata, {"mode": mode, "width": width, "height": height})
     if store.member(session, clip_id, "clip.json").is_file():
         try:
@@ -90,7 +93,8 @@ def preflight(body, store=None):
         issues.append("Set a canvas divisible by 32 on both axes.")
     settings = {"session": safe_id(body.get("session", "")), "source_kind": body.get("source_kind", "checkpoint"),
                 "source_id": body.get("source_id", ""), "source_video_id": body.get("source_id", "")}
-    metadata, exact, needs_import = inspect_source(settings, mode, width, height, store)
+    metadata, exact, needs_import = inspect_source(
+        settings, mode, width, height, store, start_video=body.get("start_video"))
     preferred = int(body.get("overlap_frames", 22))
     if preferred not in (5, 22, 39, 56, 73):
         raise ValueError("Invalid preferred context.")
@@ -111,12 +115,13 @@ def preflight(body, store=None):
             "total_seconds": (metadata["frames"] + timing["extension_frames"]) / 24, **storage}
 
 
-def resolve_runtime_source(settings, mode, width, height, frame_rate=24, store=None):
+def resolve_runtime_source(settings, mode, width, height, frame_rate=24, store=None, start_video=None):
     """Director-side checks; Guide repeats source loading and actual import alignment."""
     body = {"session": settings["session"], "source_kind": settings["source_kind"],
             "source_id": settings["source_video_id"] if settings["source_kind"] == "video" else settings["source_id"],
             "mode": mode, "width": width, "height": height, "frame_rate": frame_rate,
-            "duration": settings["duration_seconds"], "overlap_frames": settings["overlap_frames"]}
+            "duration": settings["duration_seconds"], "overlap_frames": settings["overlap_frames"],
+            "start_video": start_video}
     result = preflight(body, store)
     if result["issues"]:
         raise ValueError(" ".join(result["issues"]))

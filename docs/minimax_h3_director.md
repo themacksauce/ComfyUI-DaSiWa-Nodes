@@ -38,6 +38,8 @@ Only the active Director model socket is requested (lazy loading). A LoRA loader
 
 Optional media sockets accept standard ComfyUI loaders when the timeline cannot see the uploaded files, including Comfy Cloud hashed assets: `first_frame_image` / `last_frame_image` (`IMAGE`) for I2VA, FL2VA, L2VA and Image Inpaint, plus REF2VA `ref_image_1`…`ref_image_9` (`IMAGE`), `ref_video_1`…`ref_video_3` (`VIDEO`) and `ref_audio_1`…`ref_audio_3` (`AUDIO`). Connect `LoadImage`, `LoadVideo` or `LoadAudio`. A switched-off or unwired socket is ignored, and the remaining active sockets are numbered densely (`ref_image_1` then `ref_image_3` become Picture 1 and Picture 2). A connected socket of a given kind replaces that kind of timeline media, so stale hashed filenames in `timeline_data` are not opened. Leave the sockets empty to keep the timeline upload path unchanged.
 
+`continuity_start_video` (`VIDEO`) is a separate optional socket for Continuity **Choose start video**. It does not replace REF2VA `ref_video_*` slots. Empty or switched-off sockets are ignored. When Continuity is continuing from a video source and the local `input/` file is missing, Guide encodes this `VIDEO` object.
+
 When those sockets are wired, Director keeps the loader filenames and optional `PrimitiveBoolean` → `ComfySwitchNode` gates in sync with the timeline: uploads, removals, reorders, enable toggles and mode changes copy the active hashed names onto `LoadImage.image`, `LoadVideo.file` and `LoadAudio.audio` before queueing. Unused slots turn the matching switch off. Graphs that never wire the sockets are unchanged.
 
 ## Choose a mode

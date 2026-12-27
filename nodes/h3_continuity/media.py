@@ -33,8 +33,13 @@ def ensure_tail_thumbnails(metadata, directory):
     import json
     directory = Path(directory).resolve()
     if metadata.get("kind") == "video":
-        path = input_video(metadata["filename"])
-        if file_digest(path) != metadata["sha256"]:
+        try:
+            path = input_video(metadata["filename"])
+        except ValueError:
+            if metadata.get("cloud_fallback") or metadata.get("from_video"):
+                raise ValueError("Source video is unavailable for visual analysis.")
+            raise
+        if file_digest(path) != metadata["sha256"] and not metadata.get("cloud_fallback"):
             raise ValueError("Source video changed; select it again before analysis.")
     else:
         path = Path(metadata.get("output_path") or "").resolve()

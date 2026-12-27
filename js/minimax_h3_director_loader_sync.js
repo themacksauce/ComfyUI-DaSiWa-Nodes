@@ -3,12 +3,15 @@
 // Local graphs with unwired sockets are left untouched. Unrecognized origins
 // (image processors, missing links) are skipped without throwing.
 
+export const CONTINUITY_START_VIDEO_SOCKET = "continuity_start_video";
+
 export const EXTERNAL_MEDIA_SOCKETS = [
   "first_frame_image", "last_frame_image",
   "ref_image_1", "ref_image_2", "ref_image_3", "ref_image_4", "ref_image_5",
   "ref_image_6", "ref_image_7", "ref_image_8", "ref_image_9",
   "ref_video_1", "ref_video_2", "ref_video_3",
   "ref_audio_1", "ref_audio_2", "ref_audio_3",
+  CONTINUITY_START_VIDEO_SOCKET,
 ];
 
 const LOADER_WIDGETS = {
@@ -72,7 +75,13 @@ function imageAtSlot(images, slot) {
   return images.find(item => Number(item.slot) === slot) || null;
 }
 
-export function socketFilenames(mode, items) {
+export function continuityStartVideoFilename(continuity) {
+  if (!continuity || continuity.source_kind !== "video" || !continuity.source_video_id) return null;
+  const filename = continuity.source_video?.filename;
+  return typeof filename === "string" && filename ? filename : null;
+}
+
+export function socketFilenames(mode, items, continuity = null) {
   const assigned = Object.fromEntries(EXTERNAL_MEDIA_SOCKETS.map(name => [name, null]));
   const active = enabledItems(items);
   const images = bySlot(active.filter(item => item.type === "image"));
@@ -93,6 +102,7 @@ export function socketFilenames(mode, items) {
     videos.slice(0, 3).forEach((item, index) => { assigned[`ref_video_${index + 1}`] = item.value; });
     audios.slice(0, 3).forEach((item, index) => { assigned[`ref_audio_${index + 1}`] = item.value; });
   }
+  assigned[CONTINUITY_START_VIDEO_SOCKET] = continuityStartVideoFilename(continuity);
   return assigned;
 }
 
@@ -131,11 +141,11 @@ function resolveLoaderChain(graph, director, socketName) {
   };
 }
 
-export function syncDirectorExternalLoaders(director, graph, mode, items) {
+export function syncDirectorExternalLoaders(director, graph, mode, items, continuity = null) {
   if (!director || !graph) return;
   let filenames;
   try {
-    filenames = socketFilenames(mode, items);
+    filenames = socketFilenames(mode, items, continuity);
   } catch {
     return;
   }
