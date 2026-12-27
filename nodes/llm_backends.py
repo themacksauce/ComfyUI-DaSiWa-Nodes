@@ -366,7 +366,8 @@ def _stream_lines(url, payload, timeout, cancel, headers=None):
 
 def _image_b64(path):
     from PIL import Image
-    with Image.open(path) as im:
+    source = io.BytesIO(path) if isinstance(path, (bytes, bytearray)) else path
+    with Image.open(source) as im:
         im = im.convert("RGB")
         im.thumbnail((IMAGE_MAX_EDGE, IMAGE_MAX_EDGE))
         buf = io.BytesIO()

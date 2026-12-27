@@ -167,6 +167,78 @@ def _key_refused(exc):
     return isinstance(exc, urlerror.HTTPError) and exc.code in (401, 403)
 
 
+# Inline pictures from the browser: hashed Comfy Cloud uploads are often absent
+# from the worker disk during these out-of-band HTTP routes.
+INLINE_IMAGE_MAX_BYTES = 8 * 1024 * 1024
+INLINE_B64_MAX_CHARS = ((INLINE_IMAGE_MAX_BYTES + 2) // 3) * 4 + 128
+
+
+def decode_inline_image(payload):
+    """Return validated image bytes from a browser-supplied base64 payload."""
+    if not isinstance(payload, str) or not payload.strip():
+        raise ValueError("inline image is missing")
+    text = payload.strip()
+    if text.startswith("data:") and "," in text:
+        text = text.split(",", 1)[1]
+    if len(text) > INLINE_B64_MAX_CHARS:
+        raise ValueError("inline image is too large")
+    try:
+        raw = base64.b64decode(text, validate=True)
+    except (ValueError, TypeError) as exc:
+        raise ValueError("inline image is not valid base64") from exc
+    if not raw:
+        raise ValueError("inline image is empty")
+    if len(raw) > INLINE_IMAGE_MAX_BYTES:
+        raise ValueError("inline image is too large")
+    from PIL import Image
+    try:
+        with Image.open(io.BytesIO(raw)) as image:
+            image.load()
+            image.convert("RGB")
+    except (OSError, ValueError) as exc:
+        raise ValueError("inline image is not a valid picture") from exc
+    return raw
+
+
+def _inline_payload(container):
+    if not isinstance(container, dict):
+        return None
+    return container.get("image_b64") or container.get("crop_image_b64")
+
+
+def _resolve_forge_picture(path, input_directory, inline_b64=None):
+    """Prefer a local input file; fall back to validated inline bytes."""
+    from .helper_minimax_h3_director import resolve_input_path
+    if isinstance(path, str) and path and input_directory:
+        try:
+            return resolve_input_path(path, input_directory)
+        except (ValueError, OSError):
+            if not inline_b64:
+                raise
+    elif not inline_b64:
+        raise ValueError("media path must be a non-empty string")
+    return decode_inline_image(inline_b64)
+
+
+def _forge_image_b64(path, input_directory, inline_b64=None, crop=None):
+    source = _resolve_forge_picture(path, input_directory, inline_b64)
+    if crop:
+        return crop_image_b64(source, crop, IMAGE_MAX_EDGE)
+    return _image_b64(source)
+
+
+def _forge_picture_size(path, input_directory, inline_b64=None, reported_size=None):
+    source = _resolve_forge_picture(path, input_directory, inline_b64)
+    try:
+        return picture_size(source)
+    except (OSError, ValueError):
+        if (isinstance(reported_size, (list, tuple)) and len(reported_size) == 2
+                and all(isinstance(value, (int, float)) and not isinstance(value, bool) and value > 0
+                        for value in reported_size)):
+            return int(reported_size[0]), int(reported_size[1])
+        raise
+
+
 # Models Forge loaded on a server, so the Director can make sure they are gone
 # before it runs even if a request was cut off mid-generation.
 _FORGE_LOADED = set()  # (backend object, model name)
@@ -354,16 +426,20 @@ def _generate(body, input_directory, release_memory, stop):
     # Easy mode sends no picture to the writer unless asked: the labels say who
     # is who, and small models write more accurately from the labels alone.
     see_pictures = easy and bool(body.get("see_pictures"))
-    if sees is not False and input_directory and (see_pictures or not easy):
-        from .helper_minimax_h3_director import resolve_input_path
+    if sees is not False and (see_pictures or not easy):
         _, pictures = format_references(references, mode)
         for ref, tag in pictures:
-            if ref.get("path"):
-                try:
-                    images.append(_image_b64(resolve_input_path(ref["path"], input_directory)))
-                    image_labels.append(tag)
-                except (ValueError, OSError) as exc:
-                    raise ForgeError("bad_references", f"Invalid reference image: {exc}") from exc
+            inline = _inline_payload(ref)
+            if not ref.get("path") and not inline:
+                continue
+            # Local runs without an input folder stay blind, matching the previous contract.
+            if not input_directory and not inline:
+                continue
+            try:
+                images.append(_forge_image_b64(ref.get("path"), input_directory, inline))
+                image_labels.append(tag)
+            except (ValueError, OSError) as exc:
+                raise ForgeError("bad_references", f"Invalid reference image: {exc}") from exc
 
     spec = bundle["modes"][EASY_MODE if easy else mode]
     sampling = bundle["creativity_presets"][creativity]
@@ -539,11 +615,10 @@ def _find_people(body, input_directory, release_memory, stop):
         raise ForgeError("bad_references", "Pick a picture first.")
     if backend.can_see(name) is False:
         raise ForgeError("no_vision", NO_VISION_FIND.format(name=name))
-    from .helper_minimax_h3_director import resolve_input_path
     try:
-        full = resolve_input_path(path, input_directory)
-        image = _image_b64(full)
-        width, height = picture_size(full)
+        inline = _inline_payload(body)
+        image = _forge_image_b64(path, input_directory, inline)
+        width, height = _forge_picture_size(path, input_directory, inline, body.get("picture_size"))
     except (ValueError, OSError) as exc:
         raise ForgeError("bad_references", f"Invalid reference image: {exc}") from exc
     # The picture goes to the model at most IMAGE_MAX_EDGE on its long side;
@@ -650,12 +725,11 @@ def _read_cast(body, input_directory, release_memory, stop):
         raise ForgeError("no_vision", NO_VISION_CAST.format(name=name))
     brief = fold_shot_briefs(body.get("brief"), body.get("shots"), body.get("shot_briefs")) or ""
     message = describe_message(unit, brief)
-    from .helper_minimax_h3_director import resolve_input_path
     images = []
     try:
         for p in unit["pictures"]:
-            path = resolve_input_path(p["ref"]["path"], input_directory)
-            images.append(crop_image_b64(path, p["crop"], IMAGE_MAX_EDGE) if p["crop"] else _image_b64(path))
+            ref = p["ref"]
+            images.append(_forge_image_b64(ref.get("path"), input_directory, _inline_payload(ref), crop=p["crop"]))
     except (ValueError, OSError) as exc:
         raise ForgeError("bad_references", f"Invalid reference image: {exc}") from exc
     local_gpu = kind == "local" or _is_this_machine(getattr(backend, "base", "http://127.0.0.1"))
@@ -885,16 +959,18 @@ def generate_continuity_draft(metadata, idea, directory, model, settings,
         user += "\n\nCurrent conditioning references (NOT source-tail frames):\n" + "\n".join(lines)
         user += ("\nExplicit reference instructions refine/override default role guidance, not output or "
                  "continuity rules. Apply keep/drop separately for each picture.")
-        if sees is not False and input_directory:
-            from .helper_minimax_h3_director import resolve_input_path
+        if sees is not False:
             for ref, tag in pictures:
-                if ref.get("path"):
-                    try:
-                        path = resolve_input_path(ref["path"], input_directory)
-                        reference_images.append(_image_b64(path))
-                    except (ValueError, OSError) as exc:
-                        raise ForgeError("bad_references", f"Invalid reference image: {exc}") from exc
-                    user += f"\nAttached image {len(reference_images)}: {tag}."
+                inline = _inline_payload(ref)
+                if not ref.get("path") and not inline:
+                    continue
+                if not input_directory and not inline:
+                    continue
+                try:
+                    reference_images.append(_forge_image_b64(ref.get("path"), input_directory, inline))
+                except (ValueError, OSError) as exc:
+                    raise ForgeError("bad_references", f"Invalid reference image: {exc}") from exc
+                user += f"\nAttached image {len(reference_images)}: {tag}."
         if len(reference_images) < len(pictures):
             user += "\nSome reference pictures are not visible. Do not invent their visual attributes; use explicit text only."
     if existing_definitions:

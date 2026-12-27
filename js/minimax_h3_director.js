@@ -1,5 +1,6 @@
 import { app } from "../../scripts/app.js";
 import { api } from "../../scripts/api.js";
+import { syncAllDirectorExternalLoaders, syncDirectorExternalLoaders } from "./minimax_h3_director_loader_sync.js";
 import { openDaSiWaRefModExport } from "./refmod_export.js";
 import { openClipAssembly } from "./minimax_h3_clips.js";
 import { forgeReferences, refPromptFields, refTemplate, inheritedDefinitions, referenceSnapshot } from "./minimax_h3_forge_state.js";
@@ -321,7 +322,9 @@ function install(node) {
     builderState.prompt_mode = "simple";
   }
   migratePromptToSingleField();
-  const emit = () => { if (loadingGraph) return; continuityState(); builderState.mode = mode(); const duration = Number(node.widgets?.find(w => w.name === "duration")?.value); if (Number.isFinite(duration)) builderState.duration = duration; const resolved = builderPromptForWidget(builderState, mode()); if (promptWidget && promptWidget.value !== resolved) { promptWidget.value = resolved; promptWidget.callback?.(resolved); } state.field_heights = { ...fieldHeights }; state.builder_state = builderState; state.resolved_prompt = resolved; dataWidget.value = JSON.stringify(state); dataWidget.callback?.(dataWidget.value); if (builderWidget) { builderWidget.value = JSON.stringify(builderState); builderWidget.callback?.(builderWidget.value); } node.graph?.setDirtyCanvas(true, true); };
+  const syncExternalLoaders = () => { if (loadingGraph) return; try { syncDirectorExternalLoaders(node, node.graph || app.graph, mode(), state.items); } catch { /* unwired sockets and unknown origins must not break the Director */ } };
+  node.__dasiwaH3SyncExternalLoaders = syncExternalLoaders;
+  const emit = () => { if (loadingGraph) return; continuityState(); builderState.mode = mode(); const duration = Number(node.widgets?.find(w => w.name === "duration")?.value); if (Number.isFinite(duration)) builderState.duration = duration; const resolved = builderPromptForWidget(builderState, mode()); if (promptWidget && promptWidget.value !== resolved) { promptWidget.value = resolved; promptWidget.callback?.(resolved); } state.field_heights = { ...fieldHeights }; state.builder_state = builderState; state.resolved_prompt = resolved; dataWidget.value = JSON.stringify(state); dataWidget.callback?.(dataWidget.value); if (builderWidget) { builderWidget.value = JSON.stringify(builderState); builderWidget.callback?.(builderWidget.value); } syncExternalLoaders(); node.graph?.setDirtyCanvas(true, true); };
   const refModLibrary = { loaded: false, loading: false, entries: [], error: "" };
   let refModPromptField = null;
   let refModActiveBadge = null;
@@ -2071,6 +2074,7 @@ function install(node) {
   const oldSerialize = node.onSerialize;
   node.onSerialize = function (...args) {
     applyResolution();
+    syncExternalLoaders();
     oldSerialize?.apply(this, args);
     // LiteGraph snapshots widget values before onSerialize runs. Keep the
     // serialized copy in sync if the restored canvas was stale at queue time.
@@ -2102,6 +2106,7 @@ function install(node) {
       lastExternalCanvasLinked = externalCanvasLinked;
       requestAnimationFrame(render);
     }
+    syncExternalLoaders();
   };
   node.__dasiwaH3RestorePersistedState = restorePersistedState;
   node.__dasiwaH3State = () => state; node.__dasiwaH3Render = render;
@@ -2251,6 +2256,15 @@ installSegmentGraphValidation(app);
 
 app.registerExtension({
   name: "DaSiWa.MiniMaxH3Director",
+  setup() {
+    if (app.__dasiwaH3LoaderSyncWrapped || typeof app.graphToPrompt !== "function") return;
+    app.__dasiwaH3LoaderSyncWrapped = true;
+    const originalGraphToPrompt = app.graphToPrompt.bind(app);
+    app.graphToPrompt = async function (...args) {
+      try { syncAllDirectorExternalLoaders(args[0] || app.graph); } catch { /* queueing must still proceed */ }
+      return originalGraphToPrompt(...args);
+    };
+  },
   beforeLoadGraph() { loadingGraph = true; },
   afterConfigureGraph() {
     loadingGraph = false;

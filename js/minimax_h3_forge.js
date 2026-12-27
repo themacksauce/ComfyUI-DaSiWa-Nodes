@@ -8,6 +8,20 @@
 import { app } from "../../scripts/app.js";
 import { api } from "../../scripts/api.js";
 import { forgeReferences, labelRole, refPromptFields, referenceSnapshot, referenceTags, whoFromBoxes } from "./minimax_h3_forge_state.js";
+import { inlinePeoplePayload, withInlineReferenceImages } from "./minimax_h3_forge_inline.js";
+
+const attachInlineReferences = async refs => {
+  try {
+    if (typeof withInlineReferenceImages === "function") return await withInlineReferenceImages(api, refs);
+  } catch { /* path-only requests still work on local ComfyUI */ }
+  return refs;
+};
+const attachInlinePeople = async path => {
+  try {
+    if (typeof inlinePeoplePayload === "function") return await inlinePeoplePayload(api, path);
+  } catch { /* path-only requests still work on local ComfyUI */ }
+  return {};
+};
 
 // Server addresses live in ComfyUI Settings, never in the workflow, so a
 // downloaded workflow cannot point this machine at a server of its choosing.
@@ -416,8 +430,9 @@ async function open(node) {
       try {
         if (closed) return;
         warmed = true;
+        const inline = await attachInlinePeople(ref.path);
         const res = await api.fetchApi("/dasiwa/h3/forge/people", { timeoutMs: null, method: "POST", headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ request_id: requestId, model, settings: forgeSettings(), path: ref.path, keep_warm: castOn }) });
+          body: JSON.stringify({ request_id: requestId, model, settings: forgeSettings(), path: ref.path, keep_warm: castOn, ...inline }) });
         const data = await res.json();
         if (!res.ok) throw new Error(data.message || res.statusText);
         if (closed || snapshot() !== before || modelSel.value !== model) return;
@@ -600,9 +615,10 @@ async function open(node) {
     warmed = true;
     const which = isScene(key) ? { subject: requestKey(key) } : { character: key };
     try {
+      const references = await attachInlineReferences(refs.map(({ item, ...r }) => r));
       const res = await api.fetchApi("/dasiwa/h3/forge/cast", { timeoutMs: null, method: "POST", headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ request_id: requestId, model: modelSel.value, settings: forgeSettings(), mode, brief: brief.value, shots: shots.value,
-          shot_briefs: shotRows(), references: refs.map(({ item, ...r }) => r), ...which, redo: !!redo, keep_warm: true }) });
+          shot_briefs: shotRows(), references, ...which, redo: !!redo, keep_warm: true }) });
       const data = await res.json();
       warmed = true;
       if (!res.ok && data.error === "no_vision") { castNoVision = true; castNotice.textContent = data.message; }
@@ -1191,6 +1207,7 @@ async function open(node) {
     const started = Date.now();
     statusTimer = setInterval(() => setStatus(`Writing with ${modelSel.selectedOptions[0]?.textContent || modelSel.value}… ${Math.round((Date.now() - started) / 1000)}s (Cancel stops it; the model unloads either way)`), 500);
     try {
+      const references = await attachInlineReferences(refs.map(({ item, ...r }) => r));
       const res = await api.fetchApi("/dasiwa/h3/forge", {
         timeoutMs: null,
         method: "POST",
@@ -1199,7 +1216,7 @@ async function open(node) {
           request_id: requestId, brief: text, mode, duration: hook.duration(), model: modelSel.value,
           output_canvas: hook.outputCanvas?.() ?? null,
           detail: Number(detail.value), creativity: creativity.value, shots: shots.value, shot_briefs: rows,
-          references: refs.map(({ item, ...r }) => r), settings: forgeSettings(), continuity, easy, see_pictures: easy && seePictures.checked,
+          references, settings: forgeSettings(), continuity, easy, see_pictures: easy && seePictures.checked,
           ...(castOn ? { cast: castForDraft() } : {}),
           structured: !!continuity && mode === "REF2VA" && structured.checked, existing_definitions: definitions.value.trim(),
         }),

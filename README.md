@@ -19,19 +19,21 @@ On Comfy Cloud Custom Build deployments, files uploaded through MiniMaxH3 Direct
 
 When a socket of a given kind is wired, that kind of timeline media is replaced, so leftover hashed filenames in `timeline_data` are skipped. Leave the sockets empty to keep the original timeline upload path.
 
+Director also copies timeline uploads onto those wired loaders automatically, including `PrimitiveBoolean` / `ComfySwitchNode` gates, so hashed filenames appear on `LoadImage` / `LoadVideo` / `LoadAudio` before the Cloud worker stages them. H3 Forge sends reference pictures inline when its HTTP routes cannot see the hashed files. The Advanced LoRA Loader picker merges Comfy Cloud deployment LoRAs from standard `LoraLoader` `object_info`.
+
 ## How to use on Comfy Cloud Custom Builds
 
 1. On [platform.comfy.org](https://platform.comfy.org), point your Custom Build at `https://github.com/themacksauce/ComfyUI-DaSiWa-Nodes`.
 2. Publish and deploy the Custom Build.
-3. Wire standard `LoadImage`, `LoadVideo`, and `LoadAudio` nodes into MiniMaxH3 Director. Optionally gate unused loaders with boolean switches.
+3. Wire standard `LoadImage`, `LoadVideo`, and `LoadAudio` nodes into MiniMaxH3 Director. Optionally gate unused loaders with boolean switches. After that, upload, reorder or change mode in the Director timeline; the wired loaders follow those slots automatically.
 
 ### Using Uploaded LoRAs on Comfy Cloud
 
 Upload custom LoRAs from the left **Model Library** sidebar, then apply them in the graph as follows.
 
-**Why uploaded LoRAs may not appear in `DaSiWa_LTX2LoraLoader`.** That node fills its custom slot picker from a `"hidden"` `available_loras` field rather than a standard `lora_name` dropdown. After uploading LoRAs, first press **`R`** (or reload the Comfy Cloud tab) to refresh node definitions.
+**Uploaded LoRAs in `DaSiWa_LTX2LoraLoader`.** The custom slot picker refreshes through ComfyUI's API and merges `DaSiWa_LTX2LoraLoader` `available_loras` with the deployment list from standard `LoraLoader`. After uploading LoRAs, press **`R`** (or reload the Comfy Cloud tab) if a newly uploaded file is still missing.
 
-**Workaround if they still don't appear.** Splice one or more built-in LoRA loader nodes inline between `DaSiWa_LTX2LoraLoader` and `Settings` (or right after `MiniMaxH3Director`'s `model` output). Standard ComfyUI LoRA loaders always list your deployment and workspace library LoRAs.
+**Workaround if a LoRA still does not appear.** Splice one or more built-in LoRA loader nodes inline between `DaSiWa_LTX2LoraLoader` and `Settings` (or right after `MiniMaxH3Director`'s `model` output). Standard ComfyUI LoRA loaders always list your deployment and workspace library LoRAs.
 
 **Standard `LoraLoader` requires both `model` and `clip`.** If you use regular **`LoraLoader`** nodes, ComfyUI requires **both** `model` and `clip` connected. Leaving `clip` unwired fails validation with `Required input is missing: clip`.
 

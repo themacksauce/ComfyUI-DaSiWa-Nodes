@@ -1,4 +1,5 @@
 import { app } from "../../scripts/app.js";
+import { api } from "../../scripts/api.js";
 
 const THEMES = {
   a: {
@@ -423,18 +424,42 @@ function openLoraInfo(lora, theme) {
   load(false);
 }
 
+function comboChoices(value) {
+  if (Array.isArray(value) && Array.isArray(value[0])) return value[0];
+  return Array.isArray(value) ? value : [];
+}
+
+export function mergeLoraLists(...lists) {
+  const seen = new Set();
+  const merged = [];
+  for (const name of ["None", ...lists.flat()]) {
+    if (typeof name !== "string" || !name || seen.has(name)) continue;
+    seen.add(name);
+    merged.push(name);
+  }
+  return merged.length ? merged : ["None"];
+}
+
+async function objectInfo(nodeClass) {
+  const response = await api.fetchApi(`/object_info/${nodeClass}`, { cache: "no-store" });
+  if (!response?.ok) return null;
+  return response.json();
+}
+
 async function getCurrentLoraList(nodeData) {
   const fallback = nodeData?.input?.hidden?.available_loras?.[0] || ["None"];
 
   try {
-    const response = await fetch("/object_info/DaSiWa_LTX2LoraLoader", { cache: "no-store" });
-    if (!response.ok) return fallback;
-
-    const info = await response.json();
-    const refreshed = info?.DaSiWa_LTX2LoraLoader?.input?.hidden?.available_loras?.[0]
-      || info?.input?.hidden?.available_loras?.[0];
-
-    return Array.isArray(refreshed) && refreshed.length ? refreshed : fallback;
+    const [dasiwaInfo, loraInfo] = await Promise.all([
+      objectInfo("DaSiWa_LTX2LoraLoader"),
+      objectInfo("LoraLoader"),
+    ]);
+    const refreshed = dasiwaInfo?.DaSiWa_LTX2LoraLoader?.input?.hidden?.available_loras?.[0]
+      || dasiwaInfo?.input?.hidden?.available_loras?.[0];
+    const uploaded = comboChoices(loraInfo?.LoraLoader?.input?.required?.lora_name
+      || loraInfo?.input?.required?.lora_name);
+    const merged = mergeLoraLists(Array.isArray(refreshed) && refreshed.length ? refreshed : fallback, uploaded);
+    return merged.length ? merged : fallback;
   } catch (error) {
     console.warn("[DaSiWa LTX2] Failed to refresh LoRA list from ComfyUI object_info:", error);
     return fallback;
