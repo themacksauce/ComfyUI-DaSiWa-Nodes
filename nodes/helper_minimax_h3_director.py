@@ -402,7 +402,9 @@ EXTERNAL_IMAGE_SOCKETS = tuple(f"ref_image_{index}" for index in range(1, 10))
 EXTERNAL_VIDEO_SOCKETS = tuple(f"ref_video_{index}" for index in range(1, 4))
 EXTERNAL_AUDIO_SOCKETS = tuple(f"ref_audio_{index}" for index in range(1, 4))
 EXTERNAL_ENDPOINT_SOCKETS = ("first_frame_image", "last_frame_image")
+CONTINUITY_START_VIDEO_SOCKET = "continuity_start_video"
 EXTERNAL_MEDIA_SOCKETS = EXTERNAL_ENDPOINT_SOCKETS + EXTERNAL_IMAGE_SOCKETS + EXTERNAL_VIDEO_SOCKETS + EXTERNAL_AUDIO_SOCKETS
+STAMPED_MEDIA_SOCKETS = EXTERNAL_MEDIA_SOCKETS + (CONTINUITY_START_VIDEO_SOCKET,)
 
 
 def media_is_missing(value) -> bool:
@@ -596,4 +598,4 @@ def media_stamp(value):
 
 
 def external_media_stamp(sockets) -> tuple:
-    return tuple((name, media_stamp(sockets.get(name))) for name in EXTERNAL_MEDIA_SOCKETS)
+    return tuple((name, media_stamp(sockets.get(name))) for name in STAMPED_MEDIA_SOCKETS)

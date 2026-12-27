@@ -2,7 +2,7 @@
 import asyncio
 from aiohttp import web
 from .core import ClipStore, safe_id
-from .video_source import prepare_video, read_manifest, manifest_dir
+from .video_source import prepare_video, prepare_cloud_fallback, read_manifest, manifest_dir
 
 
 def register_routes(server=None):
@@ -49,7 +49,13 @@ def register_routes(server=None):
             body = await request.json()
             if not isinstance(body, dict):
                 raise ValueError("Video request must be an object.")
-            result = await asyncio.to_thread(prepare_video, body["filename"])
+            try:
+                result = await asyncio.to_thread(prepare_video, body["filename"])
+            except ValueError as exc:
+                if body.get("cloud_fallback") and "missing" in str(exc).lower():
+                    result = await asyncio.to_thread(prepare_cloud_fallback, body)
+                else:
+                    raise
             return web.json_response(result)
         except (ValueError, KeyError, OSError, TypeError) as exc:
             return web.json_response({"error": str(exc)}, status=400)

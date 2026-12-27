@@ -16,6 +16,7 @@ H3 Forge has a related problem: its HTTP routes run outside the ComfyUI executio
   - `ref_image_1`–`ref_image_9` (`IMAGE`)
   - `ref_video_1`–`ref_video_3` (`VIDEO`, preserving embedded audio)
   - `ref_audio_1`–`ref_audio_3` (`AUDIO`)
+  - `continuity_start_video` (`VIDEO`) for Continuity **Choose start video**
 - Keeps MiniMaxH3 Director's UI, including the mode switcher, aspect ratio / resolution / scaling controls, Prompt Forge, and REF2VA shortcuts. Local-file `timeline_data` workflows stay compatible when the external sockets are left unwired.
 - Ignores `None` and switched-off slots, so unused loaders can be turned off with `PrimitiveBoolean` → `ComfySwitchNode` toggles. Active Picture, Video, and Audio tags are compacted automatically.
 - Syncs Director timeline uploads onto those wired loaders automatically, so hashed filenames appear on the standard loader widgets before the Cloud worker stages them.
@@ -38,12 +39,19 @@ Wire `LoadImage`, `LoadVideo`, and `LoadAudio` nodes to MiniMaxH3 Director:
 
 - `first_frame_image` and `last_frame_image` for I2VA, FL2VA, L2VA, and Image Inpaint
 - `ref_image_1`…`ref_image_9`, `ref_video_1`…`ref_video_3`, and `ref_audio_1`…`ref_audio_3` for REF2VA
+- `continuity_start_video` for Continuity start video
 
 Optional gating uses `LoadImage` / `LoadVideo` / `LoadAudio` → `ComfySwitchNode`, with a `PrimitiveBoolean` on the switch input. Direct wiring from a loader to a Director socket also works.
 
 After that one-time wiring, tuck the loader, boolean, and switch nodes out of sight. Drag, drop, replace, reorder, enable, disable, or change mode inside MiniMaxH3 Director's native timeline UI. Director copies the active uploaded filenames onto the matching loader widgets and turns unused gated slots off, including immediately before the workflow is queued. You do not need to retype hashed names on the hidden loaders.
 
 Local ComfyUI workflows that never wire these sockets are unchanged.
+
+### Continuity start video on Comfy Cloud
+
+**Choose start video** uploads through Cloud Assets, so the hashed filename is often missing from the worker `input/` folder and `POST /df_h3_continuity/video` cannot probe it. Wire a `LoadVideo` node to `MiniMaxH3Director.continuity_start_video`, optionally through `ComfySwitchNode` and `PrimitiveBoolean`. After a start video is chosen, Director copies the hashed filename onto that loader and turns the switch on. Clearing the source or starting a new take turns the switch off. Keep `continuity_start_video` separate from `ref_video_1`…`ref_video_3`.
+
+If the prepare route reports that the source video is missing, the browser probes duration, width, and height from the uploaded file and lets Continuity continue. Queue-time encoding uses the local `input/` file when it is present; otherwise it encodes the wired `VIDEO` socket.
 
 ### H3 Forge vision support on Comfy Cloud
 

@@ -7,9 +7,9 @@ from .helper_refmod_format import load_refmods, refmod_fingerprint
 
 from .helper_logging import log_dasiwa
 from .helper_minimax_h3_director import (
-    EXTERNAL_AUDIO_SOCKETS, EXTERNAL_IMAGE_SOCKETS, EXTERNAL_MEDIA_SOCKETS,
-    EXTERNAL_VIDEO_SOCKETS, align_frame_count, assemble_prompt, audio_duration,
-    collect_external_slots, external_media_stamp, load_audio,
+    CONTINUITY_START_VIDEO_SOCKET, EXTERNAL_AUDIO_SOCKETS, EXTERNAL_IMAGE_SOCKETS,
+    EXTERNAL_MEDIA_SOCKETS, EXTERNAL_VIDEO_SOCKETS, align_frame_count, assemble_prompt,
+    audio_duration, collect_external_slots, external_media_stamp, load_audio,
     load_embedded_video_audio, load_image, load_video, media_is_missing,
     normalize_audio_dict, normalize_guide, normalize_image_tensor,
     normalize_video_input, resolve_input_path, scale_input_media, validate_reference_limits,
@@ -147,6 +147,7 @@ class MiniMaxH3Director:
                 "ref_audio_1": ("AUDIO", {"tooltip": "Optional REF2VA audio 1 from LoadAudio. Empty or switched-off slots are ignored."}),
                 "ref_audio_2": ("AUDIO", {"tooltip": "Optional REF2VA audio 2 from LoadAudio. Empty or switched-off slots are ignored."}),
                 "ref_audio_3": ("AUDIO", {"tooltip": "Optional REF2VA audio 3 from LoadAudio. Empty or switched-off slots are ignored."}),
+                "continuity_start_video": ("VIDEO", {"tooltip": "Optional Continuity start video from LoadVideo. Used only while Continuity is continuing from a video source. Empty or switched-off sockets are ignored and do not replace REF2VA ref_video slots."}),
             },
         }
 
@@ -212,9 +213,11 @@ class MiniMaxH3Director:
             from .h3_continuity.core import parse_settings, compose_prompt, compose_ref_fields
             continuity = parse_settings(state["continuity"], duration_seconds=duration)
             continuing = continuity["operation"] == "continue"
+        start_video = None if media_is_missing(external_media.get(CONTINUITY_START_VIDEO_SOCKET)) else external_media.get(CONTINUITY_START_VIDEO_SOCKET)
         if continuing and continuity.get("version", 2) >= 3:
             from .h3_continuity.inspection import resolve_runtime_source
-            continuity = resolve_runtime_source(continuity, mode, width, height, frame_rate)
+            continuity = resolve_runtime_source(
+                continuity, mode, width, height, frame_rate, start_video=start_video)
         use_references = not continuing or continuity["use_references"]
         refmod_items = _load_refmod_rows(state.get("refmods", [])) if mode == "REF2VA" and use_references else []
         input_scaling = "Off" if external_canvas else (state.get("resolution") or {}).get("input_scaling", "Auto")
@@ -522,6 +525,9 @@ class MiniMaxH3Director:
             guide["selection_stamp"] = max(refmod_fingerprint(item["name"])[0] for item in refmod_items)
         if continuity is not None:
             guide["continuity"] = continuity
+        if (start_video is not None and continuing and continuity is not None
+                and continuity.get("source_kind") == "video"):
+            guide["continuity_start_video"] = start_video
         guide["frame_rate"] = frame_rate
         normalize_guide(guide)
         selected_model = ref2va_model if mode == "REF2VA" else fl2va_model

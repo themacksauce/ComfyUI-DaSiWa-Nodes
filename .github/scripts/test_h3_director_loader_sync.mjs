@@ -43,6 +43,10 @@ test('socket filenames follow Director modes and ignore disabled items', () => {
   assert.equal(refs.ref_image_3, null);
   assert.equal(refs.ref_video_1, 'clip.mp4');
   assert.equal(refs.ref_audio_1, 'voice.wav');
+  assert.equal(socketFilenames('T2VA', items, {
+    source_kind: 'video', source_video_id: 'src', source_video: { filename: `${HASH}.mp4` },
+  }).continuity_start_video, `${HASH}.mp4`);
+  assert.equal(socketFilenames('T2VA', items, { source_kind: 'checkpoint', source_id: 'clip' }).continuity_start_video, null);
 });
 
 test('gated LoadImage updates filename and PrimitiveBoolean; empty slots switch off', () => {
@@ -115,4 +119,35 @@ test('Director frontend calls the loader sync before serialize and queue', () =>
   assert.match(source, /syncAllDirectorExternalLoaders/);
   assert.match(source, /graphToPrompt/);
   assert.match(source, /syncExternalLoaders\(\)/);
+  assert.match(source, /state\.continuity/);
+});
+
+test('continuity start video syncs LoadVideo and switches off when cleared', () => {
+  const load = node(2, 'LoadVideo', [widget('file', 'old.mp4')]);
+  const flag = node(3, 'PrimitiveBoolean', [widget('value', false)]);
+  const gate = node(4, 'ComfySwitchNode', [], [
+    { name: 'on_false', link: null },
+    { name: 'on_true', link: 10 },
+    { name: 'switch', link: 11 },
+  ]);
+  const director = node(1, 'MiniMaxH3Director', [], [{ name: 'continuity_start_video', link: 12 }]);
+  const graph = graphOf([director, load, flag, gate], {
+    10: { origin_id: 2 },
+    11: { origin_id: 3 },
+    12: { origin_id: 4 },
+  });
+  syncDirectorExternalLoaders(director, graph, 'T2VA', [], {
+    source_kind: 'video', source_video_id: 'src1', source_video: { filename: `${HASH}.mp4` },
+  });
+  assert.equal(load.widgets[0].value, `${HASH}.mp4`);
+  assert.equal(flag.widgets[0].value, true);
+  syncDirectorExternalLoaders(director, graph, 'T2VA', [], {
+    source_kind: 'video', source_video_id: 'src2', source_video: { filename: 'replaced.mp4' },
+  });
+  assert.equal(load.widgets[0].value, 'replaced.mp4');
+  assert.equal(flag.widgets[0].value, true);
+  syncDirectorExternalLoaders(director, graph, 'T2VA', [], {
+    source_kind: 'checkpoint', source_id: '', source_video_id: '', source_video: null,
+  });
+  assert.equal(flag.widgets[0].value, false);
 });

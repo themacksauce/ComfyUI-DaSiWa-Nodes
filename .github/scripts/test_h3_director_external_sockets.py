@@ -12,6 +12,7 @@ import torch
 from PIL import Image
 
 ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT.parent / "ComfyUI"))
 package = types.ModuleType("dasiwa_director_media_ci")
 package.__path__ = [str(ROOT / "nodes")]
 sys.modules[package.__name__] = package
@@ -131,6 +132,9 @@ def test_optional_sockets_are_declared():
     assert optional["first_frame_image"][0] == "IMAGE"
     assert optional["ref_video_1"][0] == "VIDEO"
     assert optional["ref_audio_1"][0] == "AUDIO"
+    assert optional["continuity_start_video"][0] == "VIDEO"
+    assert "continuity_start_video" in helper.STAMPED_MEDIA_SOCKETS
+    assert "continuity_start_video" not in helper.EXTERNAL_VIDEO_SOCKETS
 
 
 def test_local_file_loading_still_works_without_external_sockets(input_dir):
@@ -287,6 +291,41 @@ def test_hashed_timeline_and_populated_sockets_do_not_resolve_missing_files(inpu
     helper.normalize_guide(refs)
 
 
+def test_continuity_start_video_is_ignored_when_empty_or_not_continuing():
+    video = FakeVideo(_frames(24, 0.55), audio=_audio())
+    idle = _build("T2VA", continuity_start_video=video)
+    assert "continuity_start_video" not in idle
+    switched = _build("REF2VA", ref_video_1=FakeVideo(_frames(48, 0.4)), continuity_start_video=None)
+    assert list(switched["ref_videos"]) == ["ref_video_1"]
+    assert "continuity_start_video" not in switched
+
+
+def test_continuity_start_video_is_passed_only_for_video_continuation(monkeypatch):
+    video = FakeVideo(_frames(24, 0.61), audio=_audio())
+    timeline = json.dumps({
+        "version": 1, "items": [], "prompt_blocks": [],
+        "continuity": {
+            "version": 3, "session": "cloudsession", "source_kind": "video",
+            "source_video_id": "abc123", "source_video": {"filename": f"{HASH}.mp4"},
+            "continuation_prompt": "Keep walking.", "overlap_frames": 22,
+        },
+    })
+    monkeypatch.setattr(
+        "dasiwa_director_media_ci.h3_continuity.inspection.resolve_runtime_source",
+        lambda settings, *args, **kwargs: settings,
+    )
+    guide = _build("T2VA", timeline, duration=5, continuity_start_video=video)
+    assert guide["continuity"]["source_kind"] == "video"
+    assert guide["continuity_start_video"] is video
+    cleared = _build("T2VA", timeline, duration=5, continuity_start_video=None)
+    assert "continuity_start_video" not in cleared
+    refs = _build("REF2VA", timeline, duration=5, continuity_start_video=video,
+                  ref_video_1=FakeVideo(_frames(48, 0.2)))
+    assert refs["continuity_start_video"] is video
+    # Continuation without Use REF2VA references still ignores timeline/ref sockets.
+    assert refs["ref_videos"] == {}
+
+
 def test_empty_timeline_works_with_external_media_only():
     guide = _build("REF2VA", EMPTY, ref_image_1=_image(0.5), ref_audio_1=_audio())
     assert list(guide["ref_images"]) == ["ref_image_1"]
@@ -320,3 +359,15 @@ def test_is_changed_and_lazy_status_accept_external_sockets():
         "FL2VA", "", 64, 64, 5, "match", EMPTY, "",
         fl2va_model=object(), first_frame_image=image)
     assert ready == []
+    start = FakeVideo(_frames(24, 0.3))
+    stamped = director.MiniMaxH3Director.IS_CHANGED(
+        "T2VA", "", 64, 64, 5, "match", EMPTY, continuity_start_video=start)
+    same = director.MiniMaxH3Director.IS_CHANGED(
+        "T2VA", "", 64, 64, 5, "match", EMPTY, continuity_start_video=FakeVideo(_frames(24, 0.3)))
+    switched = director.MiniMaxH3Director.IS_CHANGED(
+        "T2VA", "", 64, 64, 5, "match", EMPTY, continuity_start_video=None)
+    other = director.MiniMaxH3Director.IS_CHANGED(
+        "T2VA", "", 64, 64, 5, "match", EMPTY, continuity_start_video=FakeVideo(_frames(48, 0.8)))
+    assert stamped == same
+    assert stamped != switched
+    assert stamped != other
