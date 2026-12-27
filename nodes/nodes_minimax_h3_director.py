@@ -12,7 +12,7 @@ from .helper_minimax_h3_director import (
     collect_external_slots, external_media_stamp, load_audio,
     load_embedded_video_audio, load_image, load_video, media_is_missing,
     normalize_audio_dict, normalize_guide, normalize_image_tensor,
-    normalize_video_input, scale_input_media, validate_reference_limits,
+    normalize_video_input, resolve_input_path, scale_input_media, validate_reference_limits,
 )
 from .helper_minimax_h3_prompt_builder import (
     build_prompt, build_ref_prompt, default_builder_state, has_builder_content, migrate_legacy_prompt, normalize_ref_schema,
@@ -271,6 +271,15 @@ class MiniMaxH3Director:
                 image = image[:1]
             return scale_input_media(image, input_scaling, width, height)
 
+        def timeline_file_missing(value):
+            if not isinstance(value, str) or not input_directory:
+                return False
+            try:
+                resolve_input_path(value, input_directory)
+            except (ValueError, OSError):
+                return True
+            return False
+
         def load_timeline_image(item):
             value = item.get("value", item.get("tensor"))
             if isinstance(value, str) and input_directory:
@@ -335,7 +344,13 @@ class MiniMaxH3Director:
                 slot = item.get("slot", index)
                 skip_first = wants_first and mode != "L2VA" and not (mode == "FL2VA" and slot == 1)
                 skip_last = wants_last and (mode == "L2VA" or slot == 1)
-                if skip_first or skip_last:
+                covered_by_external = (
+                    (external_first is not None and mode != "L2VA" and not (mode == "FL2VA" and slot == 1))
+                    or (external_last is not None and (mode == "L2VA" or slot == 1))
+                    or (mode == "L2VA" and external_first is not None)
+                    or (mode == "I2VA" and external_last is not None)
+                )
+                if skip_first or skip_last or (covered_by_external and timeline_file_missing(item.get("value", item.get("tensor")))):
                     continue
                 value = load_timeline_image(item)
                 if mode == "I2VA":
@@ -362,6 +377,11 @@ class MiniMaxH3Director:
                 if kind == "video" and skip_timeline_videos:
                     continue
                 if kind == "audio" and skip_timeline_audios:
+                    continue
+                if isinstance(value, str) and timeline_file_missing(value) and (
+                        (kind == "image" and skip_timeline_images)
+                        or (kind == "video" and skip_timeline_videos)
+                        or (kind == "audio" and skip_timeline_audios)):
                     continue
                 trim_start = float(item.get("trim_start", 0))
                 trim_end = item.get("trim_end")

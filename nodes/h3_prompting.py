@@ -85,7 +85,8 @@ def validate_references(references):
         if not isinstance(ref, dict) or ref.get("kind") not in _KIND_LABEL:
             raise ForgeError("bad_references", "Each reference must name an image, video or audio kind.")
         for key, limit in (("instructions", 4000), ("keep", 2000), ("drop", 2000),
-                           ("path", 4096), ("subject_group", 256), ("role", 64), ("stream", 16), ("easy_role", 32)):
+                           ("path", 4096), ("subject_group", 256), ("role", 64), ("stream", 16), ("easy_role", 32),
+                           ("image_b64", 12 * 1024 * 1024), ("crop_image_b64", 12 * 1024 * 1024)):
             if key in ref:
                 value = ref[key]
                 if not isinstance(value, str) or len(value) > limit:

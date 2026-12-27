@@ -255,6 +255,38 @@ def test_stale_hashed_timeline_is_ignored_when_external_media_is_wired():
     assert list(refs["ref_audios"]) == ["ref_audio_1"]
 
 
+def test_hashed_timeline_and_populated_sockets_do_not_resolve_missing_files(input_dir):
+    stale_frames = _timeline([
+        {"type": "image", "slot": 0, "order": 0, "value": f"{HASH}.jpg"},
+        {"type": "image", "slot": 1, "order": 1, "value": f"{'b' * 64}.png"},
+    ])
+    stale_refs = _timeline([
+        {"type": "image", "slot": 0, "order": 0, "value": f"{HASH}.jpg"},
+        {"type": "video", "slot": 0, "order": 1, "value": f"{HASH}.mp4", "media_mode": "video_audio",
+         "trim_start": 0, "trim_end": 2},
+        {"type": "audio", "slot": 0, "order": 2, "value": f"{HASH}.wav", "trim_start": 0, "trim_end": 2},
+    ])
+    first, last = _image(0.2), _image(0.9)
+    i2va = _build("I2VA", stale_frames, first_frame_image=first)
+    assert torch.equal(i2va["first_frame"], first)
+    fl2va = _build("FL2VA", stale_frames, first_frame_image=first, last_frame_image=last)
+    assert torch.equal(fl2va["first_frame"], first) and torch.equal(fl2va["last_frame"], last)
+    l2va = _build("L2VA", stale_frames, last_frame_image=last)
+    assert l2va["first_frame"] is None and torch.equal(l2va["last_frame"], last)
+    inpaint = _build("Image Inpaint", stale_frames, first_frame_image=first)
+    assert torch.equal(inpaint["first_frame"], first)
+    refs = _build(
+        "REF2VA", stale_refs,
+        ref_image_1=_image(0.15),
+        ref_video_1=FakeVideo(_frames(), audio=_audio()),
+        ref_audio_1=_audio(),
+    )
+    assert list(refs["ref_images"]) == ["ref_image_1"]
+    assert list(refs["ref_videos"]) == ["ref_video_1"]
+    assert list(refs["ref_audios"]) == ["ref_audio_1"]
+    helper.normalize_guide(refs)
+
+
 def test_empty_timeline_works_with_external_media_only():
     guide = _build("REF2VA", EMPTY, ref_image_1=_image(0.5), ref_audio_1=_audio())
     assert list(guide["ref_images"]) == ["ref_image_1"]

@@ -60,6 +60,8 @@ With the Lora Loader, you can now:
 
 ## UI Controls
 
+The slot picker refreshes LoRA names through ComfyUI's API and merges this node's `available_loras` list with standard `LoraLoader` names, so Comfy Cloud deployment uploads appear automatically.
+
 The stack editor works in both the classic canvas renderer and **Nodes 2.0**.
 It uses ComfyUI's DOM-widget layer while retaining the existing themes, slot
 controls and serialized `stack_data`, `model_type` and `use_cache` inputs.

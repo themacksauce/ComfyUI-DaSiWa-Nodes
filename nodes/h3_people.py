@@ -104,10 +104,18 @@ def crop_for(boxes, n):
     return own["box"]
 
 
+def _open_picture(source):
+    from PIL import Image
+    if isinstance(source, (bytes, bytearray)):
+        return Image.open(io.BytesIO(source))
+    if hasattr(source, "read"):
+        return Image.open(source)
+    return Image.open(source)
+
+
 def crop_image_b64(path, box, max_edge=1024):
     """The picture cut to a box (plus a small margin), as base64 JPEG."""
-    from PIL import Image
-    with Image.open(path) as im:
+    with _open_picture(path) as im:
         im = im.convert("RGB")
         w, h = im.size
         x1, y1 = round(_clamp01(box[0] - MARGIN) * w), round(_clamp01(box[1] - MARGIN) * h)
@@ -121,8 +129,7 @@ def crop_image_b64(path, box, max_edge=1024):
 
 
 def picture_size(path):
-    from PIL import Image
-    with Image.open(path) as im:
+    with _open_picture(path) as im:
         return im.size
 
 

@@ -9,9 +9,11 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 source = (ROOT / "js/minimax_h3_forge.js").read_text()
 state = base64.b64encode((ROOT / "js/minimax_h3_forge_state.js").read_bytes()).decode()
+inline = base64.b64encode((ROOT / "js/minimax_h3_forge_inline.js").read_bytes()).decode()
 source = source.replace('import { app } from "../../scripts/app.js";', 'const app = {registerExtension() {}};')
 source = source.replace('import { api } from "../../scripts/api.js";', 'const api = window.testApi;')
 source = source.replace('"./minimax_h3_forge_state.js"', '"data:text/javascript;base64,' + state + '"')
+source = source.replace('"./minimax_h3_forge_inline.js"', '"data:text/javascript;base64,' + inline + '"')
 fixture = """<!doctype html><body><script>
 window.calls=[];
 window.testApi={apiURL:()=>'',fetchApi:async(url,opts)=>{
